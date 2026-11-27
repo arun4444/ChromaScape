@@ -1,6 +1,7 @@
 package com.chromascape.utils.core.screen.topology;
 
 import static org.bytedeco.opencv.global.opencv_core.CV_8UC3;
+import static org.bytedeco.opencv.global.opencv_core.CV_8UC4;
 import static org.bytedeco.opencv.global.opencv_core.extractChannel;
 import static org.bytedeco.opencv.global.opencv_core.minMaxLoc;
 import static org.bytedeco.opencv.global.opencv_imgproc.*;
@@ -53,24 +54,44 @@ public class TemplateMatching {
    *     base image, or {@code null} if no match meets the threshold criteria.
    */
   public static MatchResult match(String templateImg, BufferedImage baseImg, double threshold) {
+    Mat template;
+    try {
+      // Read template image from disk and load it as a Mat
+      template = loadMatFromResource(templateImg);
+    } catch (IOException e) {
+      return new MatchResult(null, Double.MAX_VALUE, false, "Template image is empty");
+    }
+    return match(template, baseImg, threshold);
+  }
+
+  /**
+   * Same as {@link #match(String, BufferedImage, double)}, but with a template held in memory, for
+   * example one a script learned from the screen at runtime. Fully transparent pixels of an ARGB
+   * template are ignored, as for a PNG template with an alpha channel.
+   *
+   * @param templateImg the template; an image without alpha is matched on every pixel
+   * @param baseImg the image to search
+   * @param threshold the maximum allowed normalised squared difference score for a valid match
+   * @return a {@link MatchResult} describing the best match
+   */
+  public static MatchResult match(
+      BufferedImage templateImg, BufferedImage baseImg, double threshold) {
+    return match(argbToBgraMat(templateImg), baseImg, threshold);
+  }
+
+  /** Matches an already loaded BGR or BGRA template, which this method releases. */
+  private static MatchResult match(Mat loadedTemplate, BufferedImage baseImg, double threshold) {
 
     // Update bot's semantic state
     StateManager.setState(BotState.SEARCHING);
 
-    Mat template = null;
+    Mat template = loadedTemplate;
     Mat base = null;
     Mat convolution = null;
     Mat alpha = null;
     Mat mask = null;
 
     try {
-      // Read template image from disk and load it as a Mat
-      try {
-        template = loadMatFromResource(templateImg);
-      } catch (IOException e) {
-        return new MatchResult(null, Double.MAX_VALUE, false, "Template image is empty");
-      }
-
       // Prepare a mat in RGB to send to the viewport
       Mat view = new Mat();
       // Use the template as source and view as destination.
@@ -189,6 +210,26 @@ public class TemplateMatching {
       throw new IllegalStateException("Failed to load Mat from resource: " + resourcePath);
     }
 
+    return mat;
+  }
+
+  /** Converts any BufferedImage to a 4 channel BGRA Mat, keeping its alpha channel. */
+  private static Mat argbToBgraMat(BufferedImage image) {
+    int w = image.getWidth();
+    int h = image.getHeight();
+    byte[] bgra = new byte[w * h * 4];
+    int i = 0;
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        int argb = image.getRGB(x, y);
+        bgra[i++] = (byte) argb; // blue
+        bgra[i++] = (byte) (argb >> 8); // green
+        bgra[i++] = (byte) (argb >> 16); // red
+        bgra[i++] = (byte) (argb >>> 24); // alpha
+      }
+    }
+    Mat mat = new Mat(h, w, CV_8UC4);
+    mat.data().put(bgra);
     return mat;
   }
 
