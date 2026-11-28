@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.bytedeco.opencv.opencv_core.Scalar;
@@ -73,6 +75,15 @@ public class UnfPotionScript extends BaseScript {
 
   /** Herbs and vials per inventory. */
   private static final int BATCH = 14;
+
+  /**
+   * The target of "Use &lt;herb&gt; -&gt; Vial of water" as the OCR reads it. It often garbles
+   * "Vial" ("Vil", "Vl", "Val"), drops spaces, and loses or mangles "of water" over busy
+   * backgrounds ("Vialw", "Vialor"), so either a loose "vial" or "water" will do.
+   * The vial's picture is checked separately, so this only has to show a herb is being used on
+   * something vial-like.
+   */
+  private static final Pattern VIAL_TARGET = Pattern.compile("v[a-z]{0,2}l|water");
 
   // --- Session and pacing ---
   private static final Duration SESSION_MIN = Duration.ofHours(2);
@@ -338,7 +349,7 @@ public class UnfPotionScript extends BaseScript {
     lower = hover.toLowerCase(Locale.ROOT);
     // "Use <herb> -> Vial of water": the vial comes after the herb's name. Punctuation such as
     // "->" is the hardest for the OCR, so it is not relied on.
-    if (lower.indexOf("vial") <= "use".length() + 2) {
+    if (!offersVial(lower)) {
       logger.warn("Hover text '{}' does not offer using the herb on a vial; not clicking", hover);
       saveHoverZone("vial");
       return false;
@@ -778,12 +789,18 @@ public class UnfPotionScript extends BaseScript {
         click("logoutTab", tab);
         waitRandomMillis(700, 1300);
       }
-      Rectangle button = resourceExists(LOGOUT_BUTTON) ? findInWindow(LOGOUT_BUTTON) : null;
+      // The panel can take a moment to draw, so look for the button for a few seconds
+      Rectangle[] found = new Rectangle[1];
+      if (resourceExists(LOGOUT_BUTTON)) {
+        waitFor(() -> (found[0] = findInWindow(LOGOUT_BUTTON)) != null, 3000);
+      }
+      Rectangle button = found[0];
       if (button != null) {
         click("logoutButton", button);
         waitRandomMillis(2000, 3000);
       } else {
         logger.warn("Logout button not found; stopping while still logged in");
+        saveFrame("logout_not_found");
       }
     } finally {
       stop();
@@ -819,6 +836,12 @@ public class UnfPotionScript extends BaseScript {
     lastInput = Instant.now();
     waitRandomMillis(150, 350);
     return MouseOver.getText(this);
+  }
+
+  /** Whether the hover text names a vial after "Use (herb)", allowing for OCR misreads. */
+  static boolean offersVial(String lowerHover) {
+    Matcher m = VIAL_TARGET.matcher(lowerHover);
+    return m.find() && m.start() > "use".length() + 2;
   }
 
   /** Whether the hover text shows an item already selected: "Use (herb) -> (item)". */
