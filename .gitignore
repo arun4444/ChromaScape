@@ -44,22 +44,12 @@ Thumbs.db
 *.swp
 *~
 
-# Templates
-/src/main/resources/fonts/
-/src/main/resources/images/ui/
-/src/main/resources/images/user/*
-!/src/main/resources/images/user/.gitkeep
-
 # output
 output/*
 !output/.gitkeep
 
 # chromascape secrets for individual developers
 secrets.properties
-
-# custom user scripts
-/src/main/java/com/chromascape/scripts/*/
-/scripts/*/
 
 # Ignore build directory, even though it was ignored before??
 /build/
