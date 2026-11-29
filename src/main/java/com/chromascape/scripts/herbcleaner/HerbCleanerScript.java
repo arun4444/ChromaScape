@@ -615,14 +615,16 @@ public class HerbCleanerScript extends BaseScript {
   /**
    * Whether the hover text offers {@code word}. The OCR sometimes drops letters of the white action
    * word when the scene behind the text is bright (e.g. "Clean" read as "Cln"), so for "clean" a
-   * grimy herb whose action is not "Use" also counts: its left-click option is always Clean.
+   * grimy herb whose action is not "Use" also counts: its left-click option is always Clean. The
+   * "y" of "Grimy" is often lost too ("nGrimIwarfweed"), so "grim" is enough. The slot was already
+   * picked by its grimy picture; this only guards against using a clean herb.
    */
-  private static boolean hoverOffers(String hover, String word) {
+  static boolean hoverOffers(String hover, String word) {
     String lower = hover.toLowerCase(Locale.ROOT);
     if (lower.contains(word)) {
       return true;
     }
-    return word.equals("clean") && lower.contains("grimy") && !lower.startsWith("use");
+    return word.equals("clean") && lower.contains("grim") && !lower.startsWith("use");
   }
 
   private void pressKey(int keyCode) {
