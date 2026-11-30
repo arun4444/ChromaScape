@@ -7,6 +7,8 @@ import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 /**
  * Manages the detection and mapping of key UI zones within the RuneLite client window, including
@@ -16,6 +18,8 @@ import java.util.Map;
  * template matching to locate UI elements within the game window for accurate zone detection.
  */
 public class ZoneManager {
+
+  private static final Logger logger = LogManager.getLogger(ZoneManager.class);
 
   /** Flag indicating whether the client window is in fixed (non-resizable) mode. */
   private final boolean isFixed;
@@ -63,28 +67,61 @@ public class ZoneManager {
   /**
    * Performs template matching to locate UI elements and maps their respective zones.
    *
-   * <p>Any exceptions during mapping are caught and logged to standard error.
+   * <p>A UI element that cannot be seen right now (for example the side panel while the bank is
+   * open) keeps its last mapping, since in the fixed-size layout nothing moves. An element that has
+   * never been found stays unmapped, and its getters return {@code null}.
+   *
+   * @return {@code true} if the inventory slots are mapped afterwards, see {@link
+   *     #isInventoryMapped()}
    */
-  public void mapper() {
-    chatBounds = locateUiElement(zoneTemplates[2]);
-    ctrlPanelBounds = locateUiElement(zoneTemplates[1]);
+  public boolean mapper() {
+    BufferedImage screen = ScreenManager.captureWindow();
+    if (screen == null) {
+      logger.warn("No client frame captured; keeping the previous zone mapping");
+      return isInventoryMapped();
+    }
 
-    chatTabs = SubZoneMapper.mapChat(chatBounds);
-    ctrlPanel = SubZoneMapper.mapCtrlPanel(ctrlPanelBounds);
-    inventorySlots = SubZoneMapper.mapInventory(ctrlPanelBounds);
+    Rectangle chat = locateUiElement(zoneTemplates[2], screen);
+    if (chat != null) {
+      chatBounds = chat;
+      chatTabs = SubZoneMapper.mapChat(chat);
+    } else {
+      logger.warn("Chat box not found{}", chatTabs != null ? "; keeping its last position" : "");
+    }
+
+    Rectangle panel = CtrlPanelLocator.locate(screen);
+    if (panel != null) {
+      ctrlPanelBounds = panel;
+      ctrlPanel = SubZoneMapper.mapCtrlPanel(panel);
+      inventorySlots = SubZoneMapper.mapInventory(panel);
+    } else if (inventorySlots != null) {
+      logger.warn("Side panel not visible; keeping its last position");
+    }
 
     mouseOver = new Rectangle(0, 0, 407, 26);
 
     Rectangle windowBounds = ScreenManager.getWindowBounds();
     gridInfo = SubZoneMapper.mapGridInfo(new Rectangle(5, windowBounds.height - 226, 129, 56));
 
-    if (isFixed) {
-      minimapBounds = locateUiElement(zoneTemplates[3]);
-      minimap = SubZoneMapper.mapFixedMinimap(minimapBounds);
+    Rectangle map = locateUiElement(zoneTemplates[isFixed ? 3 : 0], screen);
+    if (map != null) {
+      minimapBounds = map;
+      minimap = isFixed ? SubZoneMapper.mapFixedMinimap(map) : SubZoneMapper.mapMinimap(map);
     } else {
-      minimapBounds = locateUiElement(zoneTemplates[0]);
-      minimap = SubZoneMapper.mapMinimap(minimapBounds);
+      logger.warn("Minimap not found{}", minimap != null ? "; keeping its last position" : "");
     }
+    return isInventoryMapped();
+  }
+
+  /**
+   * Whether the side panel has been found, so {@link #getInventorySlots()} and {@link
+   * #getCtrlPanel()} are usable. It is not found while logged out, while an interface such as the
+   * bank hides the side panel's tabs, or outside the fixed-size layout.
+   *
+   * @return {@code true} if the inventory slots and side panel tabs are mapped
+   */
+  public boolean isInventoryMapped() {
+    return inventorySlots != null && ctrlPanel != null;
   }
 
   /**
@@ -94,6 +131,10 @@ public class ZoneManager {
    */
   private boolean checkIfFixed() {
     BufferedImage screen = ScreenManager.captureWindow();
+    if (screen == null) {
+      logger.warn("No client frame captured; assuming the fixed-size layout");
+      return true;
+    }
 
     MatchResult result = TemplateMatching.match(zoneTemplates[0], screen, THRESHOLD);
     double resizableMinVal = result.score();
@@ -137,7 +178,14 @@ public class ZoneManager {
    * @return A {@link Rectangle} representing the bounds of the matched UI element.
    */
   public Rectangle locateUiElement(String templatePath) {
-    return TemplateMatching.match(templatePath, ScreenManager.captureWindow(), THRESHOLD).bounds();
+    return locateUiElement(templatePath, ScreenManager.captureWindow());
+  }
+
+  private Rectangle locateUiElement(String templatePath, BufferedImage screen) {
+    if (screen == null) {
+      return null;
+    }
+    return TemplateMatching.match(templatePath, screen, THRESHOLD).bounds();
   }
 
   /**
@@ -174,7 +222,8 @@ public class ZoneManager {
    * {@link ScreenManager} to take screenshots and template match against them. These slots are
    * mapped 0-27, left to right - top to bottom.
    *
-   * @return A list of {@link Rectangle} objects representing inventory slot bounds.
+   * @return A list of {@link Rectangle} objects representing inventory slot bounds, or {@code null}
+   *     if the side panel has never been found; check {@link #isInventoryMapped()}.
    */
   public List<Rectangle> getInventorySlots() {
     return inventorySlots;

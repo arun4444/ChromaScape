@@ -119,13 +119,7 @@ public class UnfPotionScript extends BaseScript {
 
   @Override
   protected void onFirstCycle() {
-    // ChromaScape maps the inventory at start-up, which fails under an open bank
-    if (bankIsOpen()) {
-      logger.info("Started with the bank open; closing it and re-mapping the inventory");
-      closeBank();
-      controller().zones().mapper();
-    }
-    openInventoryTab();
+    ensureInventory();
     learnSupplies();
     sessionStart = Instant.now();
     long spanSeconds = SESSION_MAX.minus(SESSION_MIN).toSeconds();
@@ -670,6 +664,35 @@ public class UnfPotionScript extends BaseScript {
     Point from = controller().mouse().getCurrentPosition();
     controller().mouse().moveTo(p, target.speedFor(from, p));
     waitRandomMillis(300, 600);
+  }
+
+  /**
+   * Makes sure the inventory is showing and its slots are mapped before anything else. ChromaScape
+   * maps the zones at start-up, which fails while the bank or another interface hides the side
+   * panel's tabs, or while the client is still loading. Stops, saving the screen, if the inventory
+   * still cannot be found.
+   */
+  private void ensureInventory() {
+    for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      if (bankIsOpen()) {
+        logger.info("The bank is open; closing it to see the inventory");
+        closeBank();
+      }
+      if (controller().zones().mapper()) {
+        openInventoryTab();
+        return;
+      }
+      logger.warn(
+          "Inventory not found (attempt {}/{}); pressing Escape to close any open interface",
+          attempt,
+          MAX_ATTEMPTS);
+      pressKey(KeyEvent.VK_ESCAPE);
+      waitRandomMillis(1000, 1800);
+    }
+    saveFrame("no_inventory");
+    stopAtStart(
+        "the inventory is not on screen (log in, use the fixed-size layout and close any open"
+            + " interface)");
   }
 
   /**

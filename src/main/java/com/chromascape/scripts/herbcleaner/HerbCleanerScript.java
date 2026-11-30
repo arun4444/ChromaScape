@@ -32,9 +32,9 @@ import org.bytedeco.opencv.opencv_core.Scalar;
  * deposit -> withdraw grimy herbs -> close bank -> repeat. A session lasts a random 2-4 hours, then
  * the script banks and logs out. It also logs out if it runs out of herbs or gets confused.
  *
- * <p>Setup: fixed-size layout; bankers highlighted with a pure red (#FF0000) outline; bank
- * withdraw quantity set to "All"; the grimy herb visible on the bank's open tab. Start with a full
- * inventory of the grimy herb to clean (bank open or closed).
+ * <p>Setup: fixed-size layout; bankers highlighted with a pure red (#FF0000) outline; bank withdraw
+ * quantity set to "All"; the grimy herb visible on the bank's open tab. Start with a full inventory
+ * of the grimy herb to clean (bank open or closed).
  *
  * <p>No per-herb screenshots are needed: at start the script hovers a herb and checks the game
  * offers "Clean", then learns the grimy herb's picture from the inventory (see {@link
@@ -95,12 +95,7 @@ public class HerbCleanerScript extends BaseScript {
 
   @Override
   protected void onFirstCycle() {
-    // ChromaScape maps the inventory at start-up, which fails under an open bank
-    if (bankIsOpen()) {
-      logger.info("Started with the bank open; closing it and re-mapping the inventory");
-      closeBank();
-      controller().zones().mapper();
-    }
+    ensureInventory();
     learnGrimy();
     sessionStart = Instant.now();
     long spanSeconds = SESSION_MAX.minus(SESSION_MIN).toSeconds();
@@ -183,15 +178,15 @@ public class HerbCleanerScript extends BaseScript {
     }
     grimySprite = sprite;
     Rectangle hovered = slots.get(slot);
-    double score = matchScore(sprite, window.getSubimage(
-        hovered.x, hovered.y, hovered.width, hovered.height));
+    double score =
+        matchScore(sprite, window.getSubimage(hovered.x, hovered.y, hovered.width, hovered.height));
     if (score > EXACT) {
       grimySprite = null;
       stopAtStart("the hovered herb is not the one filling the inventory");
     }
     sprite.save(new java.io.File(LEARNED_DIR, "grimy.png"));
-    logger.info("Cleaning '{}' ({} px picture learned from the inventory)", herbName,
-        sprite.pixels());
+    logger.info(
+        "Cleaning '{}' ({} px picture learned from the inventory)", herbName, sprite.pixels());
   }
 
   /** Learns the clean herb's picture from an inventory that has just been cleaned. */
@@ -211,6 +206,68 @@ public class HerbCleanerScript extends BaseScript {
     cleanSprite = sprite;
     sprite.save(new java.io.File(LEARNED_DIR, "clean.png"));
     logger.info("Learned the clean herb's picture ({} px)", sprite.pixels());
+  }
+
+  /**
+   * Makes sure the inventory is showing and its slots are mapped before anything else. ChromaScape
+   * maps the zones at start-up, which fails while the bank or another interface hides the side
+   * panel's tabs, or while the client is still loading. Stops, saving the screen, if the inventory
+   * still cannot be found.
+   */
+  private void ensureInventory() {
+    for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      if (bankIsOpen()) {
+        logger.info("The bank is open; closing it to see the inventory");
+        closeBank();
+      }
+      if (controller().zones().mapper()) {
+        openInventoryTab();
+        return;
+      }
+      logger.warn(
+          "Inventory not found (attempt {}/{}); pressing Escape to close any open interface",
+          attempt,
+          MAX_ATTEMPTS);
+      pressKey(KeyEvent.VK_ESCAPE);
+      waitRandomMillis(1000, 1800);
+    }
+    saveFrame("no_inventory");
+    stopAtStart(
+        "the inventory is not on screen (log in, use the fixed-size layout and close any open"
+            + " interface)");
+  }
+
+  /**
+   * Clicks the inventory tab so the inventory, not another side panel such as Skills, is showing,
+   * then re-maps the inventory slots. In the fixed-size layout, clicking the open tab does nothing.
+   */
+  private void openInventoryTab() {
+    Rectangle tab = controller().zones().getCtrlPanel().get("inventoryTab");
+    if (tab == null) {
+      logger.warn("No inventory tab zone mapped; assuming the inventory is open");
+      return;
+    }
+    click("inventoryTab", tab);
+    waitRandomMillis(400, 800);
+    controller().zones().mapper();
+    reactionPause();
+  }
+
+  /** Saves the current screen, to see afterwards why something failed. */
+  private void saveFrame(String what) {
+    BufferedImage frame = ScreenManager.captureWindow();
+    if (frame == null) {
+      return;
+    }
+    try {
+      java.io.File file =
+          new java.io.File(LEARNED_DIR, what + "_" + System.currentTimeMillis() + ".png");
+      file.getParentFile().mkdirs();
+      javax.imageio.ImageIO.write(frame, "png", file);
+      logger.info("Saved the screen to {}", file);
+    } catch (java.io.IOException | RuntimeException e) {
+      logger.debug("Could not save the screen: {}", e.getMessage());
+    }
   }
 
   /** Stops before doing anything else, explaining the expected start state. */
@@ -302,8 +359,7 @@ public class HerbCleanerScript extends BaseScript {
     double total = 0;
     for (int i = 0; i < slots.size(); i++) {
       Rectangle r = rects.get(slots.get(i));
-      double d =
-          mouse == null ? 0 : mouse.distance(r.getCenterX(), r.getCenterY());
+      double d = mouse == null ? 0 : mouse.distance(r.getCenterX(), r.getCenterY());
       weights[i] = Math.exp(-d / 120.0);
       total += weights[i];
     }
