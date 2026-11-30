@@ -177,10 +177,10 @@ public class ColourContours {
    * contour index, its own copy of the contour Mat, and its bounding rectangle as a Java AWT
    * Rectangle.
    *
-   * <p>{@code MatVector.get} returns a reference into the vector's own storage, which is freed
-   * with the vector. Each contour is therefore cloned, so a ChromaObj stays valid, and can be
-   * released, independently of the vector's lifetime. Holding the references directly caused
-   * use-after-free crashes in {@code Mat.release()} once the vector was garbage collected.
+   * <p>{@code MatVector.get} returns a reference into the vector's own storage, which is freed with
+   * the vector. Each contour is therefore cloned, so a ChromaObj stays valid, and can be released,
+   * independently of the vector's lifetime. Holding the references directly caused use-after-free
+   * crashes in {@code Mat.release()} once the vector was garbage collected.
    *
    * @param contours MatVector containing contours detected in the image
    * @return list of ChromaObj objects representing each contour with bounding box

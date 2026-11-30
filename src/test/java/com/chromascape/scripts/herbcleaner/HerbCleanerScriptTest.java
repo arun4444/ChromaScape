@@ -25,11 +25,7 @@ class HerbCleanerScriptTest {
   void rejectsHoverTextThatDoesNotOfferClean() {
     for (String hover :
         new String[] {
-          "Use Dwarf weed / 1 more options",
-          "UseDwarfweed",
-          "UseGrimydwarfweed",
-          "Walk here",
-          "",
+          "Use Dwarf weed / 1 more options", "UseDwarfweed", "UseGrimydwarfweed", "Walk here", "",
         }) {
       assertFalse(HerbCleanerScript.hoverOffers(hover, "clean"), hover);
     }

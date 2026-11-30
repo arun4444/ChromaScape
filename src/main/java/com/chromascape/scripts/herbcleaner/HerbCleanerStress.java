@@ -58,8 +58,8 @@ public class HerbCleanerStress extends BaseScript {
       waitMillis(30);
       for (ChromaObj o : objs) {
         ColourContours.isPointInContour(
-            new java.awt.Point((int) o.boundingBox().getCenterX(),
-                (int) o.boundingBox().getCenterY()),
+            new java.awt.Point(
+                (int) o.boundingBox().getCenterX(), (int) o.boundingBox().getCenterY()),
             o.contour());
       }
       for (ChromaObj o : objs) {

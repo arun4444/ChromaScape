@@ -15,8 +15,8 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 /**
- * Diagnostic: opens the inventory tab, clicks one grimy herb once, then records the inventory
- * for 40 seconds (frames to output/watch/, per-slot grimy map to the log). Never clicks again.
+ * Diagnostic: opens the inventory tab, clicks one grimy herb once, then records the inventory for
+ * 40 seconds (frames to output/watch/, per-slot grimy map to the log). Never clicks again.
  */
 public class HerbCleanerWatch extends BaseScript {
 

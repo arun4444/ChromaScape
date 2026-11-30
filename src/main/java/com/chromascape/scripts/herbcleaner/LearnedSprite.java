@@ -14,8 +14,8 @@ import javax.imageio.ImageIO;
  * prepared per item.
  *
  * <p>Every item is drawn at the same place within its slot, while the slot background texture
- * differs from slot to slot. A pixel whose colour is the same in nearly every slot is therefore part
- * of the item; the rest is background and becomes transparent.
+ * differs from slot to slot. A pixel whose colour is the same in nearly every slot is therefore
+ * part of the item; the rest is background and becomes transparent.
  */
 public final class LearnedSprite {
 

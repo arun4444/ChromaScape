@@ -29,7 +29,11 @@ class UnfPotionScriptTest {
   void rejectsHoverTextWithoutAVial() {
     for (String hover :
         new String[] {
-          "uselantadyme", "uselantadyme->lntadyme", "useavantoe->avantoe", "usevialofwater", "walkhere",
+          "uselantadyme",
+          "uselantadyme->lntadyme",
+          "useavantoe->avantoe",
+          "usevialofwater",
+          "walkhere",
         }) {
       assertFalse(UnfPotionScript.offersVial(hover), hover);
     }

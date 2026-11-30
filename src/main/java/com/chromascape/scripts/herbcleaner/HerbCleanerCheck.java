@@ -18,8 +18,8 @@ import org.apache.logging.log4j.Logger;
 import org.bytedeco.opencv.opencv_core.Scalar;
 
 /**
- * Dry run for {@link HerbCleanerScript}: checks inventory matching, banker detection and hover
- * text against the live client. It hovers a banker but never clicks. Start with the bank closed.
+ * Dry run for {@link HerbCleanerScript}: checks inventory matching, banker detection and hover text
+ * against the live client. It hovers a banker but never clicks. Start with the bank closed.
  */
 public class HerbCleanerCheck extends BaseScript {
 
@@ -32,8 +32,12 @@ public class HerbCleanerCheck extends BaseScript {
   protected void cycle() {
     BufferedImage window = ScreenManager.captureWindow();
     List<Rectangle> slots = controller().zones().getInventorySlots();
-    logger.info("CHECK window {}x{}, slot0={}, slot27={}",
-        window.getWidth(), window.getHeight(), slots.get(0), slots.get(27));
+    logger.info(
+        "CHECK window {}x{}, slot0={}, slot27={}",
+        window.getWidth(),
+        window.getHeight(),
+        slots.get(0),
+        slots.get(27));
 
     StringBuilder scores = new StringBuilder();
     int grimy = 0;
@@ -51,8 +55,11 @@ public class HerbCleanerCheck extends BaseScript {
 
     for (String t : new String[] {"deposit_inventory.png", "bank_close.png"}) {
       MatchResult m = TemplateMatching.match(TPL + t, window, 1.0);
-      logger.info("CHECK {} best score {} at {} (bank closed => expect > 0.015)",
-          t, String.format("%.4f", m.score()), m.bounds());
+      logger.info(
+          "CHECK {} best score {} at {} (bank closed => expect > 0.015)",
+          t,
+          String.format("%.4f", m.score()),
+          m.bounds());
     }
 
     List<ChromaObj> objs =
@@ -70,7 +77,10 @@ public class HerbCleanerCheck extends BaseScript {
       HumanTarget target = new HumanTarget();
       Point from = controller().mouse().getCurrentPosition();
       Point p =
-          target.pick("banker", chosen.boundingBox(), from,
+          target.pick(
+              "banker",
+              chosen.boundingBox(),
+              from,
               pt -> ColourContours.isPointInContour(pt, chosen.contour()));
       logger.info("CHECK hovering banker at {} (no click)", p);
       controller().mouse().moveTo(p, "medium");

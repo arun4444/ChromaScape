@@ -59,8 +59,8 @@ public class HumanTarget {
   /**
    * Picks a click point inside {@code rect}.
    *
-   * @param key Identifies the target, e.g. {@code "depositButton"}. Clicks on the same key share
-   *     a habit offset.
+   * @param key Identifies the target, e.g. {@code "depositButton"}. Clicks on the same key share a
+   *     habit offset.
    * @param rect The clickable area in client coordinates
    * @param from The cursor's current position, or {@code null} if unknown
    * @return A point inside {@code rect}
@@ -81,8 +81,7 @@ public class HumanTarget {
    * @return A suitable point, or {@code null} if none was found
    */
   public Point pick(String key, Rectangle rect, Point from, Predicate<Point> accept) {
-    double[] habit =
-        habits.computeIfAbsent(key, k -> new double[] {habitOffset(), habitOffset()});
+    double[] habit = habits.computeIfAbsent(key, k -> new double[] {habitOffset(), habitOffset()});
 
     double meanX = rect.getCenterX() + habit[0] * rect.width;
     double meanY = rect.getCenterY() + habit[1] * rect.height;
@@ -114,8 +113,8 @@ public class HumanTarget {
   }
 
   /**
-   * Chooses a movement speed profile for a move. Long moves are usually fast and short hops
-   * usually slower, with some randomness either way.
+   * Chooses a movement speed profile for a move. Long moves are usually fast and short hops usually
+   * slower, with some randomness either way.
    *
    * @param from The start of the move, or {@code null} if unknown
    * @param to The destination
@@ -138,8 +137,8 @@ public class HumanTarget {
   }
 
   /**
-   * Divisor for the standard deviation, so small targets get a relatively tighter spread and
-   * fewer samples fall outside them. Mirrors {@code ClickDistribution}'s heuristic.
+   * Divisor for the standard deviation, so small targets get a relatively tighter spread and fewer
+   * samples fall outside them. Mirrors {@code ClickDistribution}'s heuristic.
    */
   private static double divisor(int length) {
     if (length >= 50) {
