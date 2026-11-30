@@ -2,6 +2,7 @@ package com.chromascape.scripts.unfpotions;
 
 import com.chromascape.base.BaseScript;
 import com.chromascape.scripts.herbcleaner.LearnedSprite;
+import com.chromascape.utils.actions.ChatDialog;
 import com.chromascape.utils.actions.HumanTarget;
 import com.chromascape.utils.actions.MouseOver;
 import com.chromascape.utils.core.screen.colour.ColourObj;
@@ -79,9 +80,9 @@ public class UnfPotionScript extends BaseScript {
   /**
    * The target of "Use &lt;herb&gt; -&gt; Vial of water" as the OCR reads it. It often garbles
    * "Vial" ("Vil", "Vl", "Val"), drops spaces, and loses or mangles "of water" over busy
-   * backgrounds ("Vialw", "Vialor"), so either a loose "vial" or "water" will do.
-   * The vial's picture is checked separately, so this only has to show a herb is being used on
-   * something vial-like.
+   * backgrounds ("Vialw", "Vialor"), so either a loose "vial" or "water" will do. The vial's
+   * picture is checked separately, so this only has to show a herb is being used on something
+   * vial-like.
    */
   private static final Pattern VIAL_TARGET = Pattern.compile("v[a-z]{0,2}l|water");
 
@@ -104,6 +105,9 @@ public class UnfPotionScript extends BaseScript {
 
   private final Random rng = new Random(new SecureRandom().nextLong());
   private final HumanTarget target = new HumanTarget();
+
+  /** The screen just before the first Space press, saved if making does not start. */
+  private BufferedImage frameBeforeSpace;
 
   private Instant sessionStart;
   private Instant sessionEnd;
@@ -285,6 +289,7 @@ public class UnfPotionScript extends BaseScript {
       if (!startMaking()) {
         logger.warn("Making did not start (attempt {})", attempt);
         saveFrame("no_make");
+        saveFrame("no_make_before_space", frameBeforeSpace);
         reactionPause();
         continue;
       }
@@ -363,7 +368,16 @@ public class UnfPotionScript extends BaseScript {
     int before = slotsOf(Item.HERB).size();
     for (int press = 0; press < 2; press++) {
       waitRandomMillis(700, 1300);
-      if (press == 1) {
+      if (press == 0) {
+        // A "You need a Herblore level ..." dialog shows instead of the make dialog. Space
+        // dismisses it and it is not kept in the chat history, so read it now.
+        frameBeforeSpace = ScreenManager.captureWindow();
+        String chat = ChatDialog.read(this);
+        if (ChatDialog.needsLevel(chat)) {
+          saveFrame("level_too_low", frameBeforeSpace);
+          fail("Herblore level too low to make this potion (chat reads '" + chat + "')");
+        }
+      } else {
         saveFrame("before_second_space");
       }
       pressKey(KeyEvent.VK_SPACE);
@@ -877,10 +891,18 @@ public class UnfPotionScript extends BaseScript {
 
   /** Saves the whole client after a failure, to see what was on screen. */
   private void saveFrame(String what) {
+    saveFrame(what, ScreenManager.captureWindow());
+  }
+
+  /** Saves a captured frame, e.g. one taken before pressing Space. */
+  private void saveFrame(String what, BufferedImage frame) {
+    if (frame == null) {
+      return;
+    }
     try {
       File file = new File(LEARNED_DIR, what + "_" + System.currentTimeMillis() + ".png");
       file.getParentFile().mkdirs();
-      javax.imageio.ImageIO.write(ScreenManager.captureWindow(), "png", file);
+      javax.imageio.ImageIO.write(frame, "png", file);
       logger.info("Saved the screen to {}", file);
     } catch (java.io.IOException | RuntimeException e) {
       logger.debug("Could not save the screen: {}", e.getMessage());

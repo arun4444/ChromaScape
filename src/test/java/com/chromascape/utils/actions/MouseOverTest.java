@@ -34,6 +34,20 @@ class MouseOverTest {
   }
 
   @Test
+  void readsTextOverLightFloor() throws IOException {
+    // A grey floor just brighter than the text threshold, touching a few dark pixels in the
+    // scene, used to join the text palette; every letter over it was then removed as a blob
+    assertEquals(
+        "UseCadantinepotion(unf)->Whiteberries",
+        MouseOver.getText(load("hover_use_on_berries_light_floor.png")));
+    assertEquals(
+        "UseWhiteberries/2moreoptions", MouseOver.getText(load("hover_berries_light_floor.png")));
+    assertEquals(
+        "UseCadantinepotion(unf)/3moreoptions",
+        MouseOver.getText(load("hover_cadantine_light_floor.png")));
+  }
+
+  @Test
   void readsTextOverPlayer() throws IOException {
     // The second "Cadantine" crosses a player's arm and leg: skin coloured like the text, and
     // letter pixels tinted by it. These used to read "Cadtine" (the failure behind "Cln").
@@ -96,5 +110,33 @@ class MouseOverTest {
       }
       assertEquals("Inventory", MouseOver.getText(noisy), "trial " + trial);
     }
+  }
+
+  @Test
+  void readsLettersTouchingBackgroundOfTheTextColour() throws IOException {
+    // A bright wall or arm behind the text can match the text colour and fuse with the letters,
+    // as in "Use Cadantine potion (unf)" read as "eCadantepotion(u". Paint such a block onto the
+    // tops of the first letters.
+    BufferedImage img = load("hover_inventory.png");
+    Mat mask = MouseOver.textMask(img);
+    int top = Integer.MAX_VALUE;
+    int left = Integer.MAX_VALUE;
+    try (UByteIndexer ix = mask.createIndexer()) {
+      for (int y = 0; y < img.getHeight(); y++) {
+        for (int x = 0; x < img.getWidth(); x++) {
+          if (ix.get(y, x) == 255) {
+            top = Math.min(top, y);
+            left = Math.min(left, x);
+          }
+        }
+      }
+    }
+    mask.release();
+    for (int y = Math.max(0, top - 5); y < top; y++) {
+      for (int x = left; x < left + 24; x++) {
+        img.setRGB(x, y, 0xCCCCCC);
+      }
+    }
+    assertEquals("Inventory", MouseOver.getText(img));
   }
 }

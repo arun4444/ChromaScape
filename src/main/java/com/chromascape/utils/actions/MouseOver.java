@@ -38,12 +38,25 @@ public class MouseOver {
   // a background colour that happens to touch something dark rarely does.
   private static final int MIN_SHADOW_HITS = 3;
 
+  // A text colour covers at most ~20 pixels per shadow hit (letters are thin, so most of their
+  // pixels border a shadow); a background colour that sits next to a few dark pixels covers
+  // hundreds. A light floor just over TEXT_MIN_CHANNEL otherwise joins the palette and, being
+  // solid, gets every letter drawn over it removed as a blob.
+  private static final int MAX_PIXELS_PER_HIT = 60;
+
   // Lower -> stricter tolerance on similar colours
   private static final int COLOUR_TOLERANCE = 20;
 
   // Looser tolerance for pixels touching text, which OCR treats as unsure: text tinted by the
   // background behind it
   private static final int UNSURE_TOLERANCE = 40;
+
+  // The smallest solid square that cannot be part of a letter: the Bold 12 glyphs hold 3x3 squares
+  // (k, N, V) but none 4x4
+  private static final int BLOB_SIZE = 4;
+
+  // Text pieces next to a blob smaller than this are scraps of it, not letters
+  private static final int SCRAP_PIXELS = 10;
 
   private static final ColourObj ORANGE =
       new ColourObj("Orange", new Scalar(16, 224, 255, 0), new Scalar(16, 224, 255, 0));
@@ -148,6 +161,8 @@ public class MouseOver {
       }
     }
 
+    removeBlobs(level, rows, cols);
+
     Mat mask = new Mat(rows, cols, CV_8UC1, new Scalar(0));
     UByteIndexer out = mask.createIndexer();
     for (int i = 0; i < level.length; i++) {
@@ -157,6 +172,118 @@ public class MouseOver {
     }
     out.release();
     return mask;
+  }
+
+  /**
+   * Removes background coloured like the text. No letter of the hover font holds a solid {@value
+   * #BLOB_SIZE}x{@value #BLOB_SIZE} square, so every such square is background, such as a bright
+   * wall or a player's arm behind the text. Those pixels are cleared, except where they meet other
+   * text: pixels on either side of that seam may be letter pixels fused to the background, so they
+   * become unsure, which OCR neither counts for nor against a letter.
+   *
+   * @param level per pixel: 2 = text, 1 = unsure, 0 = background; updated in place
+   */
+  private static void removeBlobs(byte[] level, int rows, int cols) {
+    boolean[] blob = new boolean[level.length];
+    boolean any = false;
+    for (int y = 0; y + BLOB_SIZE <= rows; y++) {
+      for (int x = 0; x + BLOB_SIZE <= cols; x++) {
+        if (solidSquare(level, y, x, cols)) {
+          any = true;
+          for (int dy = 0; dy < BLOB_SIZE; dy++) {
+            for (int dx = 0; dx < BLOB_SIZE; dx++) {
+              blob[(y + dy) * cols + x + dx] = true;
+            }
+          }
+        }
+      }
+    }
+    if (!any) {
+      return;
+    }
+    // Where a blob meets other text, the meeting pixels may belong to either: a letter's serif
+    // lined up with the blob completes a solid square. Both sides of the seam become unsure.
+    boolean[] seam = new boolean[level.length];
+    boolean[] ring = new boolean[level.length];
+    for (int i = 0; i < level.length; i++) {
+      if (level[i] == 0) {
+        continue;
+      }
+      int y = i / cols;
+      int x = i % cols;
+      for (int ny = Math.max(0, y - 1); ny <= Math.min(rows - 1, y + 1) && !seam[i]; ny++) {
+        for (int nx = Math.max(0, x - 1); nx <= Math.min(cols - 1, x + 1); nx++) {
+          int n = ny * cols + nx;
+          if (level[n] != 0 && blob[n] != blob[i]) {
+            seam[i] = true;
+            break;
+          }
+        }
+      }
+    }
+    for (int i = 0; i < level.length; i++) {
+      if (seam[i]) {
+        level[i] = 1;
+        ring[i] = true;
+      } else if (blob[i]) {
+        level[i] = 0;
+      }
+    }
+    demoteScraps(level, ring, rows, cols);
+  }
+
+  /**
+   * Makes small pieces of text next to a removed blob unsure. A blob's ragged edge leaves scraps
+   * that no square covered, which OCR would read as "," or "_". A real letter fused to the blob
+   * keeps its sure pixels; only pieces smaller than {@value #SCRAP_PIXELS} pixels that touch the
+   * blob's unsure ring are demoted.
+   */
+  private static void demoteScraps(byte[] level, boolean[] ring, int rows, int cols) {
+    boolean[] seen = new boolean[level.length];
+    int[] queue = new int[level.length];
+    for (int start = 0; start < level.length; start++) {
+      if (level[start] != 2 || seen[start]) {
+        continue;
+      }
+      // Flood fill one piece of sure text
+      int head = 0;
+      int tail = 0;
+      queue[tail++] = start;
+      seen[start] = true;
+      boolean nearRing = false;
+      while (head < tail) {
+        int i = queue[head++];
+        int y = i / cols;
+        int x = i % cols;
+        for (int ny = Math.max(0, y - 1); ny <= Math.min(rows - 1, y + 1); ny++) {
+          for (int nx = Math.max(0, x - 1); nx <= Math.min(cols - 1, x + 1); nx++) {
+            int n = ny * cols + nx;
+            if (ring[n]) {
+              nearRing = true;
+            } else if (level[n] == 2 && !seen[n]) {
+              seen[n] = true;
+              queue[tail++] = n;
+            }
+          }
+        }
+      }
+      if (nearRing && tail < SCRAP_PIXELS) {
+        for (int k = 0; k < tail; k++) {
+          level[queue[k]] = 1;
+        }
+      }
+    }
+  }
+
+  private static boolean solidSquare(byte[] level, int y, int x, int cols) {
+    for (int dy = 0; dy < BLOB_SIZE; dy++) {
+      for (int dx = 0; dx < BLOB_SIZE; dx++) {
+        if (level[(y + dy) * cols + x + dx] != 2) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   private static boolean touchesText(byte[] level, int i, int rows, int cols) {
@@ -239,7 +366,6 @@ public class MouseOver {
         hits.merge((r << 16) | (g << 8) | b, 1, Integer::sum);
       }
     }
-    indexer.release();
 
     // Group similar colours, most frequent first so each group is centred on a real text colour
     List<Map.Entry<Integer, Integer>> byCount = new ArrayList<>(hits.entrySet());
@@ -262,10 +388,28 @@ public class MouseOver {
 
     List<Integer> palette = new ArrayList<>();
     for (int[] group : groups) {
-      if (group[1] >= MIN_SHADOW_HITS) {
+      if (group[1] >= MIN_SHADOW_HITS
+          && countNear(indexer, width, height, group[0]) <= MAX_PIXELS_PER_HIT * group[1]) {
         palette.add(group[0]);
       }
     }
+    indexer.release();
     return palette.toArray();
+  }
+
+  /** Counts the pixels within {@link #COLOUR_TOLERANCE} of a packed RGB colour. */
+  private static int countNear(UByteIndexer indexer, int width, int height, int colour) {
+    int count = 0;
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++) {
+        int b = indexer.get(y, x, 0) & 0xFF;
+        int g = indexer.get(y, x, 1) & 0xFF;
+        int r = indexer.get(y, x, 2) & 0xFF;
+        if (isInThreshold(colour, (r << 16) | (g << 8) | b)) {
+          count++;
+        }
+      }
+    }
+    return count;
   }
 }

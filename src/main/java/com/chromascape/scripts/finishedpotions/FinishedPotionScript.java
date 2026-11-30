@@ -2,6 +2,7 @@ package com.chromascape.scripts.finishedpotions;
 
 import com.chromascape.base.BaseScript;
 import com.chromascape.scripts.herbcleaner.LearnedSprite;
+import com.chromascape.utils.actions.ChatDialog;
 import com.chromascape.utils.actions.HumanTarget;
 import com.chromascape.utils.actions.MouseOver;
 import com.chromascape.utils.core.screen.colour.ColourObj;
@@ -80,6 +81,12 @@ public class FinishedPotionScript extends BaseScript {
   /** Letters of an item's name a hover text must contain to count as that item. */
   private static final int NAME_KEY_LETTERS = 8;
 
+  /** Misread letters allowed when finding a name key in hover text (OCR drops and swaps some). */
+  private static final int NAME_KEY_ERRORS = 2;
+
+  /** Slots hovered at the start to get a clean read of the unfinished potion's name. */
+  private static final int START_READS = 3;
+
   // --- Session and pacing ---
   private static final Duration SESSION_MIN = Duration.ofHours(2);
   private static final Duration SESSION_MAX = Duration.ofHours(4);
@@ -97,8 +104,14 @@ public class FinishedPotionScript extends BaseScript {
 
   private static final int MAX_ATTEMPTS = 3;
 
+  /** Hover text reads before deciding the hovered item is not the one wanted. */
+  private static final int HOVER_READS = 3;
+
   private final Random rng = new Random(new SecureRandom().nextLong());
   private final HumanTarget target = new HumanTarget();
+
+  /** The screen just before the first Space press, saved if making does not start. */
+  private BufferedImage frameBeforeSpace;
 
   private Instant sessionStart;
   private Instant sessionEnd;
@@ -177,10 +190,23 @@ public class FinishedPotionScript extends BaseScript {
   private void learnSupplies() {
     List<Rectangle> slots = controller().zones().getInventorySlots();
 
-    int primarySlot = rng.nextInt(BATCH);
-    String hover = hoverSlot(slots.get(primarySlot));
-    String letters = letters(hover);
-    if (!letters.startsWith("use") || !letters.contains("unf")) {
+    // The OCR garbles hover text over busy backgrounds ("eCadantepotion(u/op" for "Use Cadantine
+    // potion (unf) / 3 more options"), so read a few slots and keep the cleanest read
+    int primarySlot = -1;
+    String hover = "";
+    for (int read = 0; read < START_READS; read++) {
+      int slot = rng.nextInt(BATCH);
+      String text = hoverSlot(slots.get(slot));
+      if (primarySlot < 0 || unfPotionScore(text) > unfPotionScore(hover)) {
+        primarySlot = slot;
+        hover = text;
+      }
+      if (unfPotionScore(hover) == 2) {
+        break;
+      }
+      reactionPause();
+    }
+    if (unfPotionScore(hover) == 0) {
       saveHoverZone("start_primary");
       stopAtStart(
           "hovered slot " + (primarySlot + 1) + " reads '" + hover + "', not an unfinished potion");
@@ -188,13 +214,17 @@ public class FinishedPotionScript extends BaseScript {
     primaryName = itemName(hover);
     reactionPause();
 
-    int secondarySlot = BATCH + rng.nextInt(slots.size() - BATCH);
-    hover = hoverSlot(slots.get(secondarySlot));
-    letters = letters(hover);
+    int secondarySlot = -1;
+    for (int read = 0; read < START_READS; read++) {
+      secondarySlot = BATCH + rng.nextInt(slots.size() - BATCH);
+      hover = hoverSlot(slots.get(secondarySlot));
+      if (letters(hover).startsWith("use") && unfPotionScore(hover) == 0) {
+        break;
+      }
+      reactionPause();
+    }
     secondaryName = itemName(hover);
-    if (!letters.startsWith("use")
-        || letters.contains("unf")
-        || nameKey(secondaryName).length() < 4) {
+    if (unfPotionScore(hover) > 0 || nameKey(secondaryName).length() < 4) {
       saveHoverZone("start_secondary");
       stopAtStart(
           "hovered slot " + (secondarySlot + 1) + " reads '" + hover + "', not a secondary");
@@ -287,6 +317,7 @@ public class FinishedPotionScript extends BaseScript {
       if (!startMaking()) {
         logger.warn("Making did not start (attempt {})", attempt);
         saveFrame("no_make");
+        saveFrame("no_make_before_space", frameBeforeSpace);
         reactionPause();
         continue;
       }
@@ -328,7 +359,7 @@ public class FinishedPotionScript extends BaseScript {
     if (somethingSelected(hover)) {
       // An item is already selected (a click went astray); the secondary click below completes it
       logger.info("An item is already selected ('{}')", hover);
-    } else if (letters.startsWith("use") && letters.contains(nameKey(primaryName))) {
+    } else if (namedIn(letters, primaryName)) {
       controller().mouse().leftClick();
       lastInput = Instant.now();
     } else {
@@ -346,7 +377,7 @@ public class FinishedPotionScript extends BaseScript {
     letters = letters(hover);
     // "Use <potion> -> <secondary>": the secondary comes after the potion's name. Punctuation
     // such as "->" is the hardest for the OCR, so it is not relied on.
-    int at = letters.indexOf(nameKey(secondaryName));
+    int at = fuzzyIndexOf(letters, nameKey(secondaryName), NAME_KEY_ERRORS);
     if (at <= "use".length() + 2) {
       logger.warn(
           "Hover text '{}' does not offer using the potion on {}; not clicking",
@@ -370,7 +401,16 @@ public class FinishedPotionScript extends BaseScript {
     int before = slotsOf(Item.PRIMARY).size();
     for (int press = 0; press < 2; press++) {
       waitRandomMillis(700, 1300);
-      if (press == 1) {
+      if (press == 0) {
+        // A "You need a Herblore level ..." dialog shows instead of the make dialog. Space
+        // dismisses it and it is not kept in the chat history, so read it now.
+        frameBeforeSpace = ScreenManager.captureWindow();
+        String chat = ChatDialog.read(this);
+        if (ChatDialog.needsLevel(chat)) {
+          saveFrame("level_too_low", frameBeforeSpace);
+          fail("Herblore level too low to make this potion (chat reads '" + chat + "')");
+        }
+      } else {
         saveFrame("before_second_space");
       }
       pressKey(KeyEvent.VK_SPACE);
@@ -462,23 +502,80 @@ public class FinishedPotionScript extends BaseScript {
    * The item's name in a "Use &lt;item&gt; / N more options" hover text. The OCR drops spaces and
    * sometimes the "/", e.g. "UseLantadymepotion(unf)/2moreoptions".
    */
-  private static String itemName(String hover) {
+  static String itemName(String hover) {
     String s = hover.trim();
     if (s.toLowerCase(Locale.ROOT).startsWith("use")) {
       s = s.substring(3);
+    } else {
+      // A garbled "Use" ("se", "Us", "e") before the capitalised item name
+      s = s.replaceFirst("^(?:se|Us|U|e)(?=[A-Z])", "");
     }
     return s.replaceAll("/.*$", "").replaceAll("\\d*\\s*more\\s*options?$", "").trim();
   }
 
   /** Lower-case letters only, so spacing and the punctuation the OCR misreads do not matter. */
-  private static String letters(String text) {
+  static String letters(String text) {
     return text.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
   }
 
   /** The first letters of an item's name, which a hover text naming that item contains. */
-  private static String nameKey(String name) {
+  static String nameKey(String name) {
     String l = letters(name);
     return l.substring(0, Math.min(NAME_KEY_LETTERS, l.length()));
+  }
+
+  /**
+   * How surely a hover text names an unfinished potion: 2 for a clean "Use ... (unf)", 1 for a
+   * garbled read that still shows "unf", "potion" or "(u", 0 for none of those.
+   */
+  static int unfPotionScore(String hover) {
+    String l = letters(hover);
+    if (l.startsWith("use") && l.contains("unf")) {
+      return 2;
+    }
+    String lower = hover.toLowerCase(Locale.ROOT).replaceAll("\\s", "");
+    return l.contains("unf") || l.contains("potion") || lower.contains("(u") ? 1 : 0;
+  }
+
+  /** Whether {@code letters} names the item, allowing a few OCR misreads. */
+  static boolean namedIn(String letters, String name) {
+    return fuzzyIndexOf(letters, nameKey(name), NAME_KEY_ERRORS) >= 0;
+  }
+
+  /**
+   * Where {@code key} appears in {@code text} with at most {@code maxErrors} letters dropped, added
+   * or swapped, or -1. Short keys allow fewer errors so they cannot match anything.
+   */
+  static int fuzzyIndexOf(String text, String key, int maxErrors) {
+    if (key.isEmpty()) {
+      return -1;
+    }
+    int exact = text.indexOf(key);
+    if (exact >= 0) {
+      return exact;
+    }
+    int k = Math.min(maxErrors, (key.length() - 1) / 3);
+    int m = key.length();
+    // Approximate substring matching: column j is the best edit distance of key ending at text[j]
+    int[] prev = new int[m + 1];
+    int[] cur = new int[m + 1];
+    for (int i = 0; i <= m; i++) {
+      prev[i] = i;
+    }
+    for (int j = 1; j <= text.length(); j++) {
+      cur[0] = 0;
+      for (int i = 1; i <= m; i++) {
+        int cost = key.charAt(i - 1) == text.charAt(j - 1) ? 0 : 1;
+        cur[i] = Math.min(Math.min(cur[i - 1] + 1, prev[i] + 1), prev[i - 1] + cost);
+      }
+      if (cur[m] <= k) {
+        return Math.max(0, j - m);
+      }
+      int[] t = prev;
+      prev = cur;
+      cur = t;
+    }
+    return -1;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -617,6 +714,11 @@ public class FinishedPotionScript extends BaseScript {
       }
       int before = slotsOf(kind).size();
       if (!hoverConfirms("bankItem", found, name)) {
+        if (attempt < MAX_ATTEMPTS) {
+          // Possibly a look-alike; look again rather than give up on one bad read
+          logger.warn("Hover check for {} failed (attempt {}); retrying", name, attempt);
+          continue;
+        }
         logger.info("No {} found in the bank (the best match is something else)", name);
         saveFrame("bank_wrong_" + kind.name().toLowerCase(Locale.ROOT));
         return false;
@@ -683,7 +785,13 @@ public class FinishedPotionScript extends BaseScript {
     controller().mouse().moveTo(p, target.speedFor(from, p));
     waitRandomMillis(150, 350);
     String hover = MouseOver.getText(this);
-    if (letters(hover).contains(nameKey(name))) {
+    // After a short move (e.g. to the next bank slot) the first read can still show the previous
+    // item's text, so re-read a few times before deciding
+    for (int read = 1; !namedIn(letters(hover), name) && read < HOVER_READS; read++) {
+      waitRandomMillis(150, 250);
+      hover = MouseOver.getText(this);
+    }
+    if (namedIn(letters(hover), name)) {
       return true;
     }
     logger.warn("Hover text '{}' is not {}; not clicking", hover, name);
@@ -913,10 +1021,18 @@ public class FinishedPotionScript extends BaseScript {
 
   /** Saves the whole client after a failure, to see what was on screen. */
   private void saveFrame(String what) {
+    saveFrame(what, ScreenManager.captureWindow());
+  }
+
+  /** Saves a captured frame, e.g. one taken before pressing Space. */
+  private void saveFrame(String what, BufferedImage frame) {
+    if (frame == null) {
+      return;
+    }
     try {
       File file = new File(LEARNED_DIR, what + "_" + System.currentTimeMillis() + ".png");
       file.getParentFile().mkdirs();
-      javax.imageio.ImageIO.write(ScreenManager.captureWindow(), "png", file);
+      javax.imageio.ImageIO.write(frame, "png", file);
       logger.info("Saved the screen to {}", file);
     } catch (java.io.IOException | RuntimeException e) {
       logger.debug("Could not save the screen: {}", e.getMessage());
