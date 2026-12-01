@@ -1,4 +1,4 @@
-package com.chromascape.scripts.herbcleaner;
+package com.chromascape.base.banking;
 
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
