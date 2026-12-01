@@ -10,6 +10,7 @@ import com.chromascape.utils.core.screen.topology.ChromaObj;
 import com.chromascape.utils.core.screen.topology.ColourContours;
 import com.chromascape.utils.core.screen.topology.MatchResult;
 import com.chromascape.utils.core.screen.topology.TemplateMatching;
+import com.chromascape.utils.core.screen.window.ClientFrame;
 import com.chromascape.utils.core.screen.window.ScreenManager;
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -102,6 +103,9 @@ public class UnfPotionScript extends BaseScript {
   private static final long STALL_MS = 4_500;
 
   private static final int MAX_ATTEMPTS = 3;
+
+  /** How long to wait for a freshly started client to draw its first frame. */
+  private static final Duration FRAME_WAIT = Duration.ofSeconds(30);
 
   private final Random rng = new Random(new SecureRandom().nextLong());
   private final HumanTarget target = new HumanTarget();
@@ -687,6 +691,12 @@ public class UnfPotionScript extends BaseScript {
    * still cannot be found.
    */
   private void ensureInventory() {
+    // A blank frame (client still loading) fails every match at once; Escape would not help
+    String frameProblem = ClientFrame.awaitDrawn(FRAME_WAIT);
+    if (frameProblem != null) {
+      saveFrame("no_frame");
+      stopAtStart(frameProblem + " (wait for the client to finish loading and log in)");
+    }
     for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       if (bankIsOpen()) {
         logger.info("The bank is open; closing it to see the inventory");
@@ -703,10 +713,12 @@ public class UnfPotionScript extends BaseScript {
       pressKey(KeyEvent.VK_ESCAPE);
       waitRandomMillis(1000, 1800);
     }
-    saveFrame("no_inventory");
+    BufferedImage frame = ScreenManager.captureWindow();
+    saveFrame("no_inventory", frame);
     stopAtStart(
         "the inventory is not on screen (log in, use the fixed-size layout and close any open"
-            + " interface)");
+            + " interface)"
+            + ClientFrame.sizeNote(frame));
   }
 
   /**
