@@ -1,5 +1,7 @@
 package com.chromascape.scripts.unfpotions;
 
+import static com.chromascape.base.banking.HoverText.itemName;
+
 import com.chromascape.base.banking.CombineItemsScript;
 import com.chromascape.base.banking.LearnedSprite;
 import com.chromascape.utils.core.screen.window.ScreenManager;
@@ -8,8 +10,6 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -38,14 +38,8 @@ public class UnfPotionScript extends CombineItemsScript {
 
   private static final File LEARNED_DIR = new File("output/unfpotions");
 
-  /**
-   * The target of "Use &lt;herb&gt; -&gt; Vial of water" as the OCR reads it. It often garbles
-   * "Vial" ("Vil", "Vl", "Val"), drops spaces, and loses or mangles "of water" over busy
-   * backgrounds ("Vialw", "Vialor"), so either a loose "vial" or "water" will do. The vial's
-   * picture is checked separately, so this only has to show a herb is being used on something
-   * vial-like.
-   */
-  private static final Pattern VIAL_TARGET = Pattern.compile("v[a-z]{0,2}l|water");
+  /** The vial's name as the hover text shows it. */
+  private static final String VIAL = "Vial of water";
 
   @Override
   protected File outputDir() {
@@ -72,20 +66,19 @@ public class UnfPotionScript extends CombineItemsScript {
     List<Rectangle> slots = controller().zones().getInventorySlots();
 
     int herbSlot = rng.nextInt(BATCH);
-    String hover = hoverSlot(slots.get(herbSlot));
-    String lower = hover.toLowerCase(Locale.ROOT);
-    if (!lower.startsWith("use") || lower.contains("grimy") || lower.contains("vial")) {
+    Hover hover = hoverSlot(slots.get(herbSlot));
+    // "UseDwarfweed/2moreoptions": the OCR drops spaces, which confirmName puts back
+    String herb = confirmName(hover, itemName(hover.text()));
+    String lower = herb == null ? "" : herb.toLowerCase(Locale.ROOT);
+    if (herb == null || lower.startsWith("grimy") || lower.contains("vial")) {
       saveHoverZone("start_herb");
       stopAtStart("hovered slot " + (herbSlot + 1) + " reads '" + hover + "', not a clean herb");
     }
-    // "UseCadantine/2moreoptions"; the OCR sometimes drops the "/"
-    primaryName =
-        hover.substring(3).replaceAll("/.*$", "").replaceAll("\\d*moreoptions?$", "").trim();
+    primaryName = herb;
     reactionPause();
     int vialSlot = BATCH + rng.nextInt(slots.size() - BATCH);
     hover = hoverSlot(slots.get(vialSlot));
-    // Only "vial": the picture check below confirms it is the vial filling the inventory
-    if (!hover.toLowerCase(Locale.ROOT).contains("vial")) {
+    if (!hover.shows("Use " + VIAL)) {
       saveHoverZone("start_vial");
       stopAtStart("hovered slot " + (vialSlot + 1) + " reads '" + hover + "', not a vial of water");
     }
@@ -117,22 +110,6 @@ public class UnfPotionScript extends CombineItemsScript {
         secondarySprite.pixels());
   }
 
-  /** Whether the hover text names a vial after "Use (herb)", allowing for OCR misreads. */
-  static boolean offersVial(String lowerHover) {
-    Matcher m = VIAL_TARGET.matcher(lowerHover);
-    return m.find() && m.start() > "use".length() + 2;
-  }
-
-  /** Whether the hover text shows an item already selected: "Use (herb) -> (item)". */
-  @Override
-  protected boolean somethingSelected(String hover) {
-    String lowerHover = hover.toLowerCase(Locale.ROOT);
-    String herb = primaryName.toLowerCase(Locale.ROOT);
-    int first = lowerHover.indexOf(herb);
-    boolean herbTwice = first >= 0 && lowerHover.indexOf(herb, first + herb.length()) >= 0;
-    return lowerHover.contains(">") || herbTwice;
-  }
-
   @Override
   protected String productLabel() {
     return "unfinished potion";
@@ -144,20 +121,22 @@ public class UnfPotionScript extends CombineItemsScript {
     return false;
   }
 
-  /** A clean herb: "Use (herb)", and neither a grimy herb nor a vial. */
+  /** A clean herb, ready to use: "Use Dwarf weed". A grimy herb reads "Use Grimy dwarf weed". */
   @Override
-  protected boolean hoverIsPrimary(String hover) {
-    String lower = hover.toLowerCase(Locale.ROOT);
-    return lower.startsWith("use") && !lower.contains("grimy") && !lower.contains("vial");
+  protected boolean hoverIsPrimary(Hover hover) {
+    return hover.shows("Use " + primaryName);
   }
 
-  /**
-   * "Use (herb) -> Vial of water": the vial comes after the herb's name. Punctuation such as "->"
-   * is the hardest for the OCR, so it is not relied on.
-   */
+  /** The herb already selected: "Use Dwarf weed -> ...". */
   @Override
-  protected boolean hoverOffersSecondary(String hover) {
-    return offersVial(hover.toLowerCase(Locale.ROOT));
+  protected boolean somethingSelected(Hover hover) {
+    return hover.shows("Use " + primaryName + " ->");
+  }
+
+  /** Using the herb on a vial: "Use Dwarf weed -> Vial of water". */
+  @Override
+  protected boolean hoverOffersSecondary(Hover hover) {
+    return hover.shows("Use " + primaryName + " -> " + VIAL);
   }
 
   /** A herb must match exactly, since a grimy herb matches its clean picture loosely. */

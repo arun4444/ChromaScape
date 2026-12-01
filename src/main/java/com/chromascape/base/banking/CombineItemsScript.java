@@ -1,6 +1,7 @@
 package com.chromascape.base.banking;
 
 import com.chromascape.utils.actions.ChatDialog;
+import com.chromascape.utils.actions.HoverPhrase;
 import com.chromascape.utils.actions.MouseOver;
 import com.chromascape.utils.core.screen.topology.MatchResult;
 import com.chromascape.utils.core.screen.topology.TemplateMatching;
@@ -213,7 +214,7 @@ public abstract class CombineItemsScript extends BankStandingScript {
     }
     List<Rectangle> rects = controller().zones().getInventorySlots();
     int primary = chooseSlotNear(primaries, controller().mouse().getCurrentPosition());
-    String hover = hoverSlot(rects.get(primary));
+    Hover hover = hoverSlot(rects.get(primary));
     if (somethingSelected(hover)) {
       // An item is already selected (a click went astray); the secondary click below completes it
       logger.info("An item is already selected ('{}')", hover);
@@ -477,14 +478,56 @@ public abstract class CombineItemsScript extends BankStandingScript {
     waitRandomMillis(300, 600);
   }
 
-  /** Moves onto an inventory slot and returns the hover text there, without clicking. */
-  protected String hoverSlot(Rectangle slot) {
+  /**
+   * The hover text as captured once: the image, which checks use (see {@link HoverPhrase}), and the
+   * OCR's reading of it, which is only for names and logs since it drops and swaps letters.
+   *
+   * @param text the OCR's reading, without spaces
+   * @param image the hover text zone
+   */
+  protected record Hover(String text, BufferedImage image) {
+
+    /** Whether the hover text shows a phrase, e.g. "Use Dwarf weed -> Vial of water". */
+    public boolean shows(String phrase) {
+      return HoverPhrase.find(image, phrase).shown();
+    }
+
+    @Override
+    public String toString() {
+      return text;
+    }
+  }
+
+  /** Moves onto an inventory slot and captures the hover text there, without clicking. */
+  protected Hover hoverSlot(Rectangle slot) {
     Point from = controller().mouse().getCurrentPosition();
     Point p = target.pick("inventoryItem", inset(slot, 4), from);
     controller().mouse().moveTo(p, target.speedFor(from, p));
     lastInput = Instant.now();
     waitRandomMillis(150, 350);
-    return MouseOver.getText(this);
+    BufferedImage image = HoverPhrase.capture(this);
+    return new Hover(MouseOver.getText(image), image);
+  }
+
+  /**
+   * Confirms an item name read by the OCR against the screen, and puts back the spaces the OCR
+   * drops: "Dwarfweed" becomes "Dwarf weed". Checks then match the whole phrase, so a misread name
+   * would make every later check fail; better to stop at the start.
+   *
+   * @param hover the hover text over the item, "Use (item) / ..."
+   * @param ocrName the name as the OCR read it
+   * @return the name as shown, or {@code null} if the screen does not show "Use (ocrName)"
+   */
+  protected static String confirmName(Hover hover, String ocrName) {
+    if (ocrName.isBlank()) {
+      return null;
+    }
+    try {
+      HoverPhrase.Match m = HoverPhrase.findIgnoringSpaces(hover.image(), "Use" + ocrName);
+      return m.shown() ? m.text().replaceFirst("^Use ?", "") : null;
+    } catch (IllegalArgumentException e) {
+      return null; // a character the hover font lacks: a misread
+    }
   }
 
   /** Saves the hover text zone after a failed check, to see what the OCR misread. */
@@ -621,27 +664,27 @@ public abstract class CombineItemsScript extends BankStandingScript {
   /**
    * Whether the hover text over a primary item shows that item, ready to be used.
    *
-   * @param hover the hover text as read
+   * @param hover the hover text, captured
    * @return {@code true} to click it
    */
-  protected abstract boolean hoverIsPrimary(String hover);
+  protected abstract boolean hoverIsPrimary(Hover hover);
 
   /**
    * Whether the hover text over a secondary, with the primary selected, offers using one on the
    * other: "Use (primary) -> (secondary)".
    *
-   * @param hover the hover text as read
+   * @param hover the hover text, captured
    * @return {@code true} to click it
    */
-  protected abstract boolean hoverOffersSecondary(String hover);
+  protected abstract boolean hoverOffersSecondary(Hover hover);
 
   /**
    * Whether the hover text shows an item already selected: "Use (primary) -> (item)".
    *
-   * @param hover the hover text as read
+   * @param hover the hover text, captured
    * @return {@code true} if an item is already selected
    */
-  protected abstract boolean somethingSelected(String hover);
+  protected abstract boolean somethingSelected(Hover hover);
 
   /**
    * How closely a bank item must match its inventory picture to be withdrawn.

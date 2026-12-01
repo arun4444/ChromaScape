@@ -1,0 +1,104 @@
+package com.chromascape.utils.actions;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.InputStream;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.Test;
+
+/** Checks known phrases against hover text captured from a live client. */
+class HoverPhraseTest {
+
+  private static BufferedImage load(String name) throws IOException {
+    try (InputStream in = HoverPhraseTest.class.getResourceAsStream("/ocr/" + name)) {
+      return ImageIO.read(in);
+    }
+  }
+
+  private static void assertShown(String capture, String phrase) throws IOException {
+    HoverPhrase.Match m = HoverPhrase.find(load(capture), phrase);
+    assertTrue(m.shown(), "'" + phrase + "' in " + capture + " scored " + m.score());
+  }
+
+  private static void assertNotShown(String capture, String phrase) throws IOException {
+    HoverPhrase.Match m = HoverPhrase.find(load(capture), phrase);
+    assertFalse(m.shown(), "'" + phrase + "' in " + capture + " scored " + m.score());
+  }
+
+  @Test
+  void findsTheWholeHoverText() throws IOException {
+    assertShown("hover_inventory.png", "Inventory");
+    assertShown("hover_walk_here.png", "Walk here");
+    assertShown("hover_use_cadantine.png", "Use Cadantine -> Cadantine");
+    assertShown(
+        "hover_use_on_berries_light_floor.png", "Use Cadantine potion (unf) -> White berries");
+    assertShown("hover_cadantine_light_floor.png", "Use Cadantine potion (unf) / 3 more options");
+  }
+
+  @Test
+  void findsTextWhereReadingItFails() throws IOException {
+    // Over a player: reading drops or garbles letters here
+    assertShown("hover_cadantine_over_arm.png", "Use Cadantine -> Cadantine");
+    assertShown("hover_use_on_vial_over_player.png", "-> Vial of water");
+    // Saved by the unfinished potion script when reading could not find "Vial"
+    assertShown("hover_use_on_vial_misread.png", "-> Vial of water");
+    assertShown("hover_dwarf_weed_options.png", "Use Dwarf weed");
+  }
+
+  @Test
+  void rejectsPhrasesThatShareMostLetters() throws IOException {
+    assertNotShown("hover_use_on_vial_over_player.png", "Use Cadantine");
+    assertNotShown("hover_use_on_vial_over_player.png", "Use Lantadyme potion (unf)");
+    assertNotShown("hover_use_cadantine.png", "Use Grimy cadantine");
+    assertNotShown("hover_cadantine_light_floor.png", "Use Lantadyme potion (unf)");
+    assertNotShown("hover_dwarf_weed_options.png", "Use Dwarfweed");
+    assertNotShown("hover_dwarf_weed_options.png", "-> Vial of water");
+  }
+
+  @Test
+  void findsNothingWithoutHoverText() throws IOException {
+    for (String phrase : new String[] {"Use", "Inventory", "Vial of water", "Walk here"}) {
+      assertNotShown("hover_none.png", phrase);
+    }
+  }
+
+  @Test
+  void reportsWhereThePhraseStarts() throws IOException {
+    BufferedImage img = load("hover_use_on_vial_over_player.png");
+    int use = HoverPhrase.find(img, "Use").x();
+    int vial = HoverPhrase.find(img, "Vial of water").x();
+    assertTrue(use < 20, "'Use' starts the text, at " + use);
+    assertTrue(vial > use + 80, "the vial comes after the herb's name, at " + vial);
+  }
+
+  @Test
+  void restoresSpacesDroppedByReading() throws IOException {
+    HoverPhrase.Match herb =
+        HoverPhrase.findIgnoringSpaces(load("hover_dwarf_weed_options.png"), "UseDwarfweed");
+    assertTrue(herb.shown(), "scored " + herb.score());
+    assertEquals("Use Dwarf weed", herb.text());
+
+    HoverPhrase.Match vial =
+        HoverPhrase.findIgnoringSpaces(
+            load("hover_use_on_vial_over_player.png"), "Lantadyme->Vialofwater");
+    assertEquals("Lantadyme -> Vial of water", vial.text());
+
+    HoverPhrase.Match potion =
+        HoverPhrase.findIgnoringSpaces(
+            load("hover_cadantine_light_floor.png"), "UseCadantinepotion(unf)");
+    assertTrue(potion.shown(), "scored " + potion.score());
+    assertEquals("Use Cadantine potion (unf)", potion.text());
+  }
+
+  @Test
+  void rejectsLettersTheFontLacks() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> HoverPhrase.find(new BufferedImage(50, 26, BufferedImage.TYPE_INT_RGB), "中"));
+  }
+}

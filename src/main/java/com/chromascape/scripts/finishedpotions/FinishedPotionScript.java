@@ -3,11 +3,10 @@ package com.chromascape.scripts.finishedpotions;
 import static com.chromascape.base.banking.HoverText.itemName;
 import static com.chromascape.base.banking.HoverText.letters;
 import static com.chromascape.base.banking.HoverText.nameKey;
-import static com.chromascape.base.banking.HoverText.namedIn;
 
 import com.chromascape.base.banking.CombineItemsScript;
-import com.chromascape.base.banking.HoverText;
 import com.chromascape.base.banking.LearnedSprite;
+import com.chromascape.utils.actions.HoverPhrase;
 import com.chromascape.utils.actions.MouseOver;
 import com.chromascape.utils.core.screen.window.ScreenManager;
 import java.awt.Point;
@@ -81,38 +80,43 @@ public class FinishedPotionScript extends CombineItemsScript {
     // The OCR garbles hover text over busy backgrounds ("eCadantepotion(u/op" for "Use Cadantine
     // potion (unf) / 3 more options"), so read a few slots and keep the cleanest read
     int primarySlot = -1;
-    String hover = "";
+    Hover hover = null;
     for (int read = 0; read < START_READS; read++) {
       int slot = rng.nextInt(BATCH);
-      String text = hoverSlot(slots.get(slot));
-      if (primarySlot < 0 || unfPotionScore(text) > unfPotionScore(hover)) {
+      Hover h = hoverSlot(slots.get(slot));
+      if (hover == null || unfPotionScore(h.text()) > unfPotionScore(hover.text())) {
         primarySlot = slot;
-        hover = text;
+        hover = h;
       }
-      if (unfPotionScore(hover) == 2) {
+      if (unfPotionScore(hover.text()) == 2) {
         break;
       }
       reactionPause();
     }
-    if (unfPotionScore(hover) == 0) {
+    // The OCR drops spaces ("Cadantinepotion(unf)"); confirmName puts them back
+    String primary = confirmName(hover, itemName(hover.text()));
+    if (unfPotionScore(hover.text()) == 0 || primary == null) {
       saveHoverZone("start_primary");
       stopAtStart(
           "hovered slot " + (primarySlot + 1) + " reads '" + hover + "', not an unfinished potion");
     }
-    primaryName = itemName(hover);
+    primaryName = primary;
     reactionPause();
 
     int secondarySlot = -1;
     for (int read = 0; read < START_READS; read++) {
       secondarySlot = BATCH + rng.nextInt(slots.size() - BATCH);
       hover = hoverSlot(slots.get(secondarySlot));
-      if (letters(hover).startsWith("use") && unfPotionScore(hover) == 0) {
+      if (letters(hover.text()).startsWith("use") && unfPotionScore(hover.text()) == 0) {
         break;
       }
       reactionPause();
     }
-    secondaryName = itemName(hover);
-    if (unfPotionScore(hover) > 0 || nameKey(secondaryName).length() < 4) {
+    String secondary = confirmName(hover, itemName(hover.text()));
+    secondaryName = secondary == null ? itemName(hover.text()) : secondary;
+    if (unfPotionScore(hover.text()) > 0
+        || secondary == null
+        || nameKey(secondaryName).length() < 4) {
       saveHoverZone("start_secondary");
       stopAtStart(
           "hovered slot " + (secondarySlot + 1) + " reads '" + hover + "', not a secondary");
@@ -169,17 +173,17 @@ public class FinishedPotionScript extends CombineItemsScript {
     Point p = target.pick(key, rect, from);
     controller().mouse().moveTo(p, target.speedFor(from, p));
     waitRandomMillis(150, 350);
-    String hover = MouseOver.getText(this);
-    // After a short move (e.g. to the next bank slot) the first read can still show the previous
-    // item's text, so re-read a few times before deciding
-    for (int read = 1; !namedIn(letters(hover), name) && read < HOVER_READS; read++) {
+    BufferedImage hover = HoverPhrase.capture(this);
+    // After a short move (e.g. to the next bank slot) the first capture can still show the
+    // previous item's text, so look a few times before deciding
+    for (int read = 1; !HoverPhrase.find(hover, name).shown() && read < HOVER_READS; read++) {
       waitRandomMillis(150, 250);
-      hover = MouseOver.getText(this);
+      hover = HoverPhrase.capture(this);
     }
-    if (namedIn(letters(hover), name)) {
+    if (HoverPhrase.find(hover, name).shown()) {
       return true;
     }
-    logger.warn("Hover text '{}' is not {}; not clicking", hover, name);
+    logger.warn("Hover text '{}' is not {}; not clicking", MouseOver.getText(hover), name);
     saveHoverZone(key);
     return false;
   }
@@ -195,31 +199,22 @@ public class FinishedPotionScript extends CombineItemsScript {
     return true;
   }
 
+  /** The unfinished potion, ready to use: "Use Cadantine potion (unf)". */
   @Override
-  protected boolean hoverIsPrimary(String hover) {
-    return namedIn(letters(hover), primaryName);
+  protected boolean hoverIsPrimary(Hover hover) {
+    return hover.shows("Use " + primaryName);
   }
 
-  /**
-   * "Use (potion) -> (secondary)": the secondary comes after the potion's name. Punctuation such as
-   * "->" is the hardest for the OCR, so it is not relied on.
-   */
+  /** Using the potion on the secondary: "Use Cadantine potion (unf) -> White berries". */
   @Override
-  protected boolean hoverOffersSecondary(String hover) {
-    return HoverText.indexOfName(hover, secondaryName) > "use".length() + 2;
+  protected boolean hoverOffersSecondary(Hover hover) {
+    return hover.shows("Use " + primaryName + " -> " + secondaryName);
   }
 
-  /**
-   * Whether the hover text shows an item already selected: "Use (potion) -> (item)", which names
-   * the potion and then something more.
-   */
+  /** The potion already selected: "Use Cadantine potion (unf) -> ...". */
   @Override
-  protected boolean somethingSelected(String hover) {
-    String l = letters(hover);
-    String key = nameKey(primaryName);
-    int first = l.indexOf(key);
-    boolean potionTwice = first >= 0 && l.indexOf(key, first + key.length()) >= 0;
-    return hover.contains(">") || potionTwice;
+  protected boolean somethingSelected(Hover hover) {
+    return hover.shows("Use " + primaryName + " ->");
   }
 
   /**
