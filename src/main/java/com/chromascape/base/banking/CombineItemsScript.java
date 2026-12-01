@@ -360,7 +360,7 @@ public abstract class CombineItemsScript extends BankStandingScript {
                 .get(chooseSlotNear(made, controller().mouse().getCurrentPosition()));
         click("inventoryItem", inset(r, 4));
       } else {
-        Rectangle button = findInWindow(DEPOSIT);
+        Rectangle button = findDepositButton();
         if (button == null) {
           fail("deposit button not visible");
         }
@@ -457,25 +457,6 @@ public abstract class CombineItemsScript extends BankStandingScript {
     }
     logger.debug("Found {} in the bank (score {})", name, String.format("%.4f", best.score()));
     return found;
-  }
-
-  /** Whether the cursor is over the bank window, where item tooltips appear. */
-  protected boolean cursorOverBankItems() {
-    Point mouse = controller().mouse().getCurrentPosition();
-    Rectangle chat = controller().zones().getChatTabs().get("Chat");
-    // In the fixed layout the bank window ends above the chat box
-    return mouse != null && bankRegion().contains(mouse) && mouse.y < chat.y - 140;
-  }
-
-  /** Moves the cursor down into the chat box, clear of the bank and its tooltips. */
-  protected void moveCursorOffBankItems() {
-    Rectangle chat = controller().zones().getChatTabs().get("Chat");
-    Rectangle bank = bankRegion();
-    Point p =
-        new Point(20 + rng.nextInt(Math.max(1, bank.width - 220)), chat.y - 110 + rng.nextInt(80));
-    Point from = controller().mouse().getCurrentPosition();
-    controller().mouse().moveTo(p, target.speedFor(from, p));
-    waitRandomMillis(300, 600);
   }
 
   /**

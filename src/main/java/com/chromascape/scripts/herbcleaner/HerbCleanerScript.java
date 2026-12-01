@@ -266,7 +266,7 @@ public class HerbCleanerScript extends BankStandingScript {
         }
       }
       if (!viaHerb) {
-        Rectangle button = findInWindow(DEPOSIT);
+        Rectangle button = findDepositButton();
         if (button == null) {
           fail("deposit button not visible");
         }

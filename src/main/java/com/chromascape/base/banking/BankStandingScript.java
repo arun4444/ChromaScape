@@ -306,6 +306,45 @@ public abstract class BankStandingScript extends BaseScript {
     fail("could not close the bank");
   }
 
+  /**
+   * Finds the bank's Deposit inventory button. A hovered button looks different from the template,
+   * and the cursor is often left on it: the banker clicked to open the bank can stand right behind
+   * it. So if it is not found, the cursor moves away and it is looked for again.
+   *
+   * @return the button's bounds, or {@code null} if it is still not visible
+   */
+  protected Rectangle findDepositButton() {
+    Rectangle button = findInWindow(DEPOSIT);
+    if (button != null) {
+      return button;
+    }
+    logger.info(
+        "Deposit button not found with the cursor at {}; moving the cursor away",
+        controller().mouse().getCurrentPosition());
+    saveFrame("deposit_not_found");
+    moveCursorOffBankItems();
+    return findInWindow(DEPOSIT);
+  }
+
+  /** Whether the cursor is over the bank window, where item tooltips appear. */
+  protected boolean cursorOverBankItems() {
+    Point mouse = controller().mouse().getCurrentPosition();
+    Rectangle chat = controller().zones().getChatTabs().get("Chat");
+    // In the fixed layout the bank window ends above the chat box
+    return mouse != null && bankRegion().contains(mouse) && mouse.y < chat.y - 140;
+  }
+
+  /** Moves the cursor down into the chat box, clear of the bank and its tooltips. */
+  protected void moveCursorOffBankItems() {
+    Rectangle chat = controller().zones().getChatTabs().get("Chat");
+    Rectangle bank = bankRegion();
+    Point p =
+        new Point(20 + rng.nextInt(Math.max(1, bank.width - 220)), chat.y - 110 + rng.nextInt(80));
+    Point from = controller().mouse().getCurrentPosition();
+    controller().mouse().moveTo(p, target.speedFor(from, p));
+    waitRandomMillis(300, 600);
+  }
+
   /** The bank counts as open if either its X button or its Deposit inventory button is visible. */
   protected boolean bankIsOpen() {
     return findInWindow(BANK_CLOSE) != null || findInWindow(DEPOSIT) != null;
