@@ -24,6 +24,8 @@ import org.bytedeco.javacpp.DoublePointer;
 import org.bytedeco.opencv.global.opencv_imgcodecs;
 import org.bytedeco.opencv.opencv_core.Mat;
 import org.bytedeco.opencv.opencv_core.Point;
+import org.bytedeco.opencv.opencv_core.Rect;
+import org.bytedeco.opencv.opencv_core.Scalar;
 
 /**
  * Utility class for performing alpha-aware template matching using OpenCV and JavaCV.
@@ -92,19 +94,6 @@ public class TemplateMatching {
     Mat mask = null;
 
     try {
-      // Prepare a mat in RGB to send to the viewport
-      Mat view = new Mat();
-      // Use the template as source and view as destination.
-      // This handles data copying/conversion safely without modifying template.
-      if (template.channels() == 4) {
-        cvtColor(template, view, COLOR_BGRA2RGB);
-      } else {
-        cvtColor(template, view, COLOR_BGR2RGB);
-      }
-      ViewportManager.getInstance().updateState(template);
-      // Release the view Mat immediately as ViewportManager handles the data.
-      view.release();
-
       if (template.empty()) {
         return new MatchResult(null, Double.MAX_VALUE, false, "Template image is empty");
       }
@@ -125,6 +114,7 @@ public class TemplateMatching {
       }
 
       if (template.cols() > base.cols() || template.rows() > base.rows()) {
+        showOnViewport(base, null, false, Double.NaN);
         return new MatchResult(null, Double.MAX_VALUE, false, "Template is larger than base image");
       }
 
@@ -150,11 +140,14 @@ public class TemplateMatching {
       mask = new Mat();
       minMaxLoc(convolution, minVal, maxVal, minLoc, maxLoc, mask);
 
+      Rectangle best = new Rectangle(minLoc.x(), minLoc.y(), template.cols(), template.rows());
+      showOnViewport(base, best, minVal.get() <= threshold, minVal.get());
+
       if (minVal.get() > threshold) {
         return new MatchResult(null, minVal.get(), false, "MinVal greater than threshold");
       }
 
-      Rectangle match = new Rectangle(minLoc.x(), minLoc.y(), template.cols(), template.rows());
+      Rectangle match = best;
 
       // Update singleton state manager to update stats in UI
       StatisticsManager.incrementObjectsDetected();
@@ -178,6 +171,52 @@ public class TemplateMatching {
       if (mask != null && !mask.isNull()) {
         mask.release();
       }
+    }
+  }
+
+  /**
+   * Sends the searched frame to the debug viewport with the best match drawn on it: green when it
+   * passed the threshold, red when it did not. Showing the frame rather than the template makes a
+   * blank or wrong capture obvious at a glance.
+   *
+   * @param base the searched frame, BGR or BGRA; it is not modified
+   * @param best the best match location, or {@code null} to show the frame alone
+   * @param found whether the best match passed the threshold
+   * @param score the best match's score, or {@code NaN} to leave it out
+   */
+  private static void showOnViewport(Mat base, Rectangle best, boolean found, double score) {
+    Mat view = new Mat();
+    try {
+      if (base.channels() == 4) {
+        cvtColor(base, view, COLOR_BGRA2BGR);
+      } else {
+        base.copyTo(view);
+      }
+      if (best != null) {
+        try (Scalar colour = found ? new Scalar(0, 200, 0, 0) : new Scalar(0, 0, 255, 0);
+            Rect box = new Rect(best.x, best.y, best.width, best.height)) {
+          rectangle(view, box, colour, 2, LINE_8, 0);
+          if (!Double.isNaN(score)) {
+            int textY = best.y > 14 ? best.y - 4 : best.y + best.height + 14;
+            try (Point at = new Point(best.x, textY)) {
+              putText(
+                  view,
+                  String.format("%.3f", score),
+                  at,
+                  FONT_HERSHEY_SIMPLEX,
+                  0.45,
+                  colour,
+                  1,
+                  LINE_AA,
+                  false);
+            }
+          }
+        }
+      }
+      // The viewport converts the Mat to an image before returning, so it can be freed after
+      ViewportManager.getInstance().updateState(view);
+    } finally {
+      view.release();
     }
   }
 

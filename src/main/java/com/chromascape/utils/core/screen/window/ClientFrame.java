@@ -33,6 +33,15 @@ public final class ClientFrame {
   /** How often to re-capture while waiting for the client to draw. */
   private static final long POLL_MILLIS = 1000;
 
+  /**
+   * What to do when the frame stays blank. RemoteInput can latch onto the client while it is still
+   * starting up and never see the game canvas; later runs reuse that injection, so only a client
+   * restart clears it.
+   */
+  public static final String STUCK_ADVICE =
+      "the screen capture is stuck; close RuneLite, start it again and log in before starting"
+          + " the script";
+
   private ClientFrame() {}
 
   /**
