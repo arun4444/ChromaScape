@@ -1,6 +1,7 @@
 package com.chromascape.base.banking;
 
 import com.chromascape.base.BaseScript;
+import com.chromascape.utils.actions.HoverPhrase;
 import com.chromascape.utils.actions.HumanTarget;
 import com.chromascape.utils.actions.MouseOver;
 import com.chromascape.utils.core.screen.colour.ColourObj;
@@ -18,6 +19,7 @@ import java.io.File;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
@@ -120,6 +122,15 @@ public abstract class BankStandingScript extends BaseScript {
 
   /** How long to wait for a freshly started client to draw its first frame. */
   protected static final Duration FRAME_WAIT = Duration.ofSeconds(30);
+
+  /** Slots in the inventory. */
+  protected static final int INVENTORY_SLOTS = 28;
+
+  /** Hover text captures before deciding the hovered item is not the one wanted. */
+  protected static final int HOVER_READS = 3;
+
+  /** Slots hovered at the start before giving up on reading an item's name. */
+  protected static final int START_READS = 3;
 
   protected final Random rng = new Random(new SecureRandom().nextLong());
 
@@ -633,5 +644,395 @@ public abstract class BankStandingScript extends BaseScript {
   /** Grows a rectangle by {@code by} on every side. */
   protected static Rectangle pad(Rectangle r, int by) {
     return new Rectangle(r.x - by, r.y - by, r.width + 2 * by, r.height + 2 * by);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The loop
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Checks the client and the starting inventory, learns the supplies, and starts the session
+   * timer.
+   */
+  @Override
+  protected void onFirstCycle() {
+    ensureInventory();
+    learnSupplies();
+    startSession();
+  }
+
+  /**
+   * One round: work through the inventory, take an AFK break, then bank: deposit and restock, or
+   * log out once the session is over or the supplies run out.
+   */
+  @Override
+  protected void cycle() {
+    if (readyToWork()) {
+      processInventory();
+      inventories++;
+      logger.info("Inventories this session: {}{}", inventories, sessionSummary());
+      afkBreak();
+    } else if (firstCycle) {
+      waitRandomMillis(1500, 4000);
+    } else {
+      afkBreak();
+    }
+    firstCycle = false;
+
+    if (sessionOver()) {
+      logger.info("Session length reached; banking and logging out");
+      openBank();
+      depositInventory();
+      closeBank();
+      logoutAndStop("session complete");
+      return;
+    }
+
+    openBank();
+    depositInventory();
+    String stop = restock();
+    closeBank();
+    if (stop != null) {
+      logoutAndStop(stop);
+    }
+  }
+
+  /**
+   * Learns what the starting inventory holds, typically from its hover text and pictures, or stops
+   * with {@link #stopAtStart}.
+   */
+  protected abstract void learnSupplies();
+
+  /**
+   * Whether the inventory holds what {@link #processInventory()} works on.
+   *
+   * @return {@code true} to work through the inventory this round
+   */
+  protected abstract boolean readyToWork();
+
+  /** Works through the whole inventory, e.g. making or cleaning everything in it. */
+  protected abstract void processInventory();
+
+  /**
+   * Withdraws the next inventory's supplies, with the bank open and the inventory deposited.
+   *
+   * @return {@code null} when restocked, otherwise why to log out, e.g. "out of grimy herbs"
+   */
+  protected abstract String restock();
+
+  /**
+   * Whether everything to deposit has left the inventory.
+   *
+   * @return {@code true} once the inventory holds none of the script's items
+   */
+  protected abstract boolean inventoryCleared();
+
+  /**
+   * Slots of one stack that a single click deposits whole (with the bank's withdraw quantity set to
+   * cover it), as a person sometimes does instead of using the Deposit button.
+   *
+   * @return the slots, or an empty list to always use the Deposit button
+   */
+  protected List<Integer> depositStack() {
+    return List.of();
+  }
+
+  /** Empties the inventory into the bank, usually with the Deposit button. */
+  protected void depositInventory() {
+    for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      if (inventoryCleared()) {
+        return;
+      }
+      List<Integer> stack = depositStack();
+      if (!stack.isEmpty() && rng.nextDouble() < 0.3) {
+        Rectangle r = controller().zones().getInventorySlots().get(chooseSlotNearMouse(stack));
+        click("inventoryItem", inset(r, 4));
+      } else {
+        Rectangle button = findDepositButton();
+        if (button == null) {
+          fail("deposit button not visible");
+        }
+        click("depositButton", button);
+      }
+      if (waitFor(this::inventoryCleared, 3000)) {
+        logger.info("Deposited inventory");
+        reactionPause();
+        return;
+      }
+      logger.warn("Inventory not empty after deposit (attempt {})", attempt);
+    }
+    fail("could not deposit the inventory");
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The inventory
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Picks one of the given slots, preferring those near {@code anchor}, the way a person clicks
+   * whatever is closest.
+   *
+   * @param slots inventory slot indices to choose from; not empty
+   * @param anchor the point to prefer slots near, or {@code null} for no preference
+   * @return the chosen slot index
+   */
+  protected int chooseSlotNear(List<Integer> slots, Point anchor) {
+    List<Rectangle> rects = controller().zones().getInventorySlots();
+    double[] weights = new double[slots.size()];
+    double total = 0;
+    for (int i = 0; i < slots.size(); i++) {
+      Rectangle r = rects.get(slots.get(i));
+      double d = anchor == null ? 0 : anchor.distance(r.getCenterX(), r.getCenterY());
+      weights[i] = Math.exp(-d / 120.0);
+      total += weights[i];
+    }
+    double pick = rng.nextDouble() * total;
+    for (int i = 0; i < slots.size(); i++) {
+      pick -= weights[i];
+      if (pick <= 0) {
+        return slots.get(i);
+      }
+    }
+    return slots.get(slots.size() - 1);
+  }
+
+  /** {@link #chooseSlotNear} the cursor. */
+  protected int chooseSlotNearMouse(List<Integer> slots) {
+    return chooseSlotNear(slots, controller().mouse().getCurrentPosition());
+  }
+
+  /**
+   * Every inventory slot's image, from one capture of the window.
+   *
+   * @return one image per slot, in slot order
+   */
+  protected List<BufferedImage> inventorySlotImages() {
+    BufferedImage window = ScreenManager.captureWindow();
+    List<BufferedImage> images = new ArrayList<>();
+    for (Rectangle s : controller().zones().getInventorySlots()) {
+      images.add(window.getSubimage(s.x, s.y, s.width, s.height));
+    }
+    return images;
+  }
+
+  /**
+   * Moves the cursor into the game view and captures the window, so neither the cursor nor its
+   * hover text covers an inventory slot, e.g. before learning pictures from the inventory.
+   *
+   * @return the captured window
+   */
+  protected BufferedImage captureInventoryUncovered() {
+    waitRandomMillis(200, 600);
+    driftIntoGameView();
+    waitRandomMillis(300, 700);
+    return ScreenManager.captureWindow();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Hover text
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * The hover text as captured once: the image, which checks use (see {@link HoverPhrase}), and the
+   * OCR's reading of it, which is only for names and logs since it drops and swaps letters.
+   *
+   * @param text the OCR's reading, without spaces
+   * @param image the hover text zone
+   */
+  protected record Hover(String text, BufferedImage image) {
+
+    /** Whether the hover text shows a phrase, e.g. "Use Dwarf weed -> Vial of water". */
+    public boolean shows(String phrase) {
+      return HoverPhrase.find(image, phrase).shown();
+    }
+
+    @Override
+    public String toString() {
+      return text;
+    }
+  }
+
+  /**
+   * Moves onto a human-chosen point in {@code rect} and captures the hover text there, without
+   * clicking.
+   *
+   * @param key the kind of target, for {@link HumanTarget}'s habits, e.g. "inventoryItem"
+   * @param rect the area to point at
+   * @return the hover text there
+   */
+  protected Hover hoverAt(String key, Rectangle rect) {
+    Point from = controller().mouse().getCurrentPosition();
+    Point p = target.pick(key, rect, from);
+    controller().mouse().moveTo(p, target.speedFor(from, p));
+    lastInput = Instant.now();
+    waitRandomMillis(150, 350);
+    BufferedImage image = HoverPhrase.capture(this);
+    return new Hover(MouseOver.getText(image), image);
+  }
+
+  /** {@link #hoverAt} an inventory slot. */
+  protected Hover hoverSlot(Rectangle slot) {
+    return hoverAt("inventoryItem", inset(slot, 4));
+  }
+
+  /**
+   * Moves onto a human-chosen point in {@code rect} and checks that the hover text shows {@code
+   * phrase}, without clicking. After a short move (e.g. to the next bank slot) the first capture
+   * can still show the previous item's text, so it looks a few times before deciding.
+   *
+   * @param key the kind of target, for {@link HumanTarget}'s habits
+   * @param rect the area to point at
+   * @param phrase the exact phrase expected, e.g. "Clean Grimy dwarf weed"
+   * @return whether the phrase is shown
+   */
+  protected boolean hoverShows(String key, Rectangle rect, String phrase) {
+    Hover hover = hoverAt(key, rect);
+    for (int read = 1; !hover.shows(phrase) && read < HOVER_READS; read++) {
+      waitRandomMillis(150, 250);
+      BufferedImage image = HoverPhrase.capture(this);
+      hover = new Hover(MouseOver.getText(image), image);
+    }
+    if (hover.shows(phrase)) {
+      return true;
+    }
+    logger.warn("Hover text '{}' is not '{}'; not clicking", hover, phrase);
+    saveHoverZone(key);
+    return false;
+  }
+
+  /**
+   * Clicks a point in {@code rect} only if the hover text there shows {@code phrase}.
+   *
+   * @return whether it clicked
+   */
+  protected boolean clickIfHoverShows(String key, Rectangle rect, String phrase) {
+    if (!hoverShows(key, rect, phrase)) {
+      return false;
+    }
+    controller().mouse().leftClick();
+    lastInput = Instant.now();
+    return true;
+  }
+
+  /**
+   * Confirms an item name read by the OCR against the screen, and puts back the spaces the OCR
+   * drops: "Dwarfweed" becomes "Dwarf weed". Later checks match whole phrases, so a misread name
+   * would make every one of them fail; better to stop at the start.
+   *
+   * @param hover the hover text over the item, e.g. "Use (item) / ..."
+   * @param verb the action before the name, e.g. "Use" or "Clean"
+   * @param ocrName the name as the OCR read it
+   * @return the name as shown, or {@code null} if the screen does not show "(verb) (ocrName)"
+   */
+  protected static String confirmName(Hover hover, String verb, String ocrName) {
+    if (ocrName == null || ocrName.isBlank()) {
+      return null;
+    }
+    try {
+      HoverPhrase.Match m = HoverPhrase.findIgnoringSpaces(hover.image(), verb + ocrName);
+      String prefix = "^" + java.util.regex.Pattern.quote(verb) + " ?";
+      return m.shown() ? m.text().replaceFirst(prefix, "") : null;
+    } catch (IllegalArgumentException e) {
+      return null; // a character the hover font lacks: a misread
+    }
+  }
+
+  /** Saves the hover text zone after a failed check, to see what was on screen. */
+  protected void saveHoverZone(String what) {
+    try {
+      File file =
+          new File(outputDir(), "hover_" + what + "_" + System.currentTimeMillis() + ".png");
+      file.getParentFile().mkdirs();
+      javax.imageio.ImageIO.write(
+          ScreenManager.captureZone(controller().zones().getMouseOver()), "png", file);
+      logger.info("Saved the hover text to {}", file);
+    } catch (java.io.IOException | RuntimeException e) {
+      logger.debug("Could not save the hover text: {}", e.getMessage());
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Finding pictures
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Finds a template image within one region of the client.
+   *
+   * @return its bounds in client coordinates, or {@code null} if it is not there
+   */
+  protected Rectangle findInRegion(String template, Rectangle region) {
+    return locate(img -> TemplateMatching.match(template, img, MATCH), region);
+  }
+
+  /**
+   * Finds a learned picture within one region of the client.
+   *
+   * @return its bounds in client coordinates, or {@code null} if it is not there
+   */
+  protected Rectangle findSprite(LearnedSprite sprite, Rectangle region) {
+    return locate(img -> TemplateMatching.match(sprite.image(), img, MATCH), region);
+  }
+
+  /**
+   * The best match of a picture anywhere in a region, in region coordinates, whatever its score.
+   *
+   * @return the match, or {@code null} if the picture does not fit in the region
+   */
+  protected MatchResult bestMatch(LearnedSprite sprite, Rectangle region) {
+    BufferedImage window = ScreenManager.captureWindow();
+    Rectangle r = region.intersection(new Rectangle(0, 0, window.getWidth(), window.getHeight()));
+    MatchResult m =
+        TemplateMatching.match(
+            sprite.image(), window.getSubimage(r.x, r.y, r.width, r.height), 1.0);
+    return m.bounds() == null ? null : m;
+  }
+
+  /** How closely one slot of a captured window matches a learned picture; lower is closer. */
+  protected static double scoreAt(LearnedSprite sprite, BufferedImage window, Rectangle slot) {
+    return matchScore(sprite, window.getSubimage(slot.x, slot.y, slot.width, slot.height));
+  }
+
+  /**
+   * An inventory slot whose item's name was read from its hover text.
+   *
+   * @param slot the slot index
+   * @param hover the hover text there
+   * @param name the name as shown, or {@code null} if it could not be confirmed
+   */
+  protected record NamedItem(int slot, Hover hover, String name) {}
+
+  /**
+   * Hovers random slots among {@code slots} until the OCR reads an item name that the screen
+   * confirms (see {@link #confirmName}). The OCR garbles some reads over busy backgrounds, so a few
+   * slots are tried.
+   *
+   * @param slots the slot indices to try
+   * @param verb the action before the name, e.g. "Use"
+   * @param ocrName extracts the name from the OCR's reading, e.g. {@link HoverText#itemName}
+   * @return the last slot tried, with the confirmed name or {@code null}
+   */
+  protected NamedItem readItemName(
+      List<Integer> slots, String verb, java.util.function.Function<String, String> ocrName) {
+    List<Rectangle> rects = controller().zones().getInventorySlots();
+    NamedItem last = null;
+    for (int read = 0; read < START_READS; read++) {
+      int slot = slots.get(rng.nextInt(slots.size()));
+      Hover hover = hoverSlot(rects.get(slot));
+      last = new NamedItem(slot, hover, confirmName(hover, verb, ocrName.apply(hover.text())));
+      if (last.name() != null) {
+        return last;
+      }
+      reactionPause();
+    }
+    return last;
+  }
+
+  /**
+   * The slot indices {@code from} (inclusive) to {@code to} (exclusive).
+   *
+   * @return e.g. {@code range(0, 14)} for the first half of the inventory
+   */
+  protected static List<Integer> range(int from, int to) {
+    return java.util.stream.IntStream.range(from, to).boxed().toList();
   }
 }

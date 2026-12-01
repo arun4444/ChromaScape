@@ -1,10 +1,7 @@
 package com.chromascape.base.banking;
 
 import com.chromascape.utils.actions.ChatDialog;
-import com.chromascape.utils.actions.HoverPhrase;
-import com.chromascape.utils.actions.MouseOver;
 import com.chromascape.utils.core.screen.topology.MatchResult;
-import com.chromascape.utils.core.screen.topology.TemplateMatching;
 import com.chromascape.utils.core.screen.window.ScreenManager;
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -74,55 +71,92 @@ public abstract class CombineItemsScript extends BankStandingScript {
     return " (" + potions + " potions this session)";
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // The loop's steps
+  // ---------------------------------------------------------------------------------------------
+
+  /** Ready when both supplies are in the inventory. */
   @Override
-  protected void onFirstCycle() {
-    ensureInventory();
-    learnSupplies();
-    startSession();
+  protected boolean readyToWork() {
+    Item[] inventory = scan();
+    return !slotsOf(Item.PRIMARY, inventory).isEmpty()
+        && !slotsOf(Item.SECONDARY, inventory).isEmpty();
   }
 
   @Override
-  protected void cycle() {
-    if (!slotsOf(Item.PRIMARY).isEmpty() && !slotsOf(Item.SECONDARY).isEmpty()) {
-      makeInventory();
-      inventories++;
-      logger.info("Inventories this session: {} ({} potions)", inventories, potions);
-      afkBreak();
-    } else if (firstCycle) {
-      waitRandomMillis(1500, 4000);
-    } else {
-      afkBreak();
-    }
-    firstCycle = false;
+  protected void processInventory() {
+    makeInventory();
+  }
 
-    if (sessionOver()) {
-      logger.info("Session length reached; banking and logging out");
-      openBank();
-      deposit();
-      closeBank();
-      logoutAndStop("session complete");
-      return;
-    }
-
-    openBank();
-    deposit();
+  /** Withdraws 14 of each supply; stops after a short batch, since the bank has run out. */
+  @Override
+  protected String restock() {
     if (ranShortOf != null) {
       // The last withdrawal came up short: the bank is out (or the withdraw quantity is not 14)
-      closeBank();
-      logoutAndStop("ran short of " + ranShortOf);
-      return;
+      return "ran short of " + ranShortOf;
     }
     if (!withdraw(Item.PRIMARY, primarySprite, primaryName)) {
-      closeBank();
-      logoutAndStop("out of " + primaryName);
-      return;
+      return "out of " + primaryName;
     }
     if (!withdraw(Item.SECONDARY, secondarySprite, secondaryName)) {
-      closeBank();
-      logoutAndStop("out of " + secondaryName);
-      return;
+      return "out of " + secondaryName;
     }
-    closeBank();
+    return null;
+  }
+
+  @Override
+  protected boolean inventoryCleared() {
+    return inventoryIsEmpty();
+  }
+
+  /** With withdraw quantity 14, clicking one of 14 products deposits them all. */
+  @Override
+  protected List<Integer> depositStack() {
+    Item[] inventory = scan();
+    List<Integer> made = slotsOf(Item.PRODUCT, inventory);
+    boolean onlyProducts =
+        made.size() == BATCH
+            && slotsOf(Item.PRIMARY, inventory).isEmpty()
+            && slotsOf(Item.SECONDARY, inventory).isEmpty();
+    return onlyProducts ? made : List.of();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Learning the supplies
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Learns both supplies' pictures from the inventory, once their names are known: the primary item
+   * from the first 14 slots and the secondary from the last 14. Stops if the inventory is not laid
+   * out like that, or the hovered slots do not hold those items.
+   *
+   * @param primarySlot the slot whose hover text named the primary item
+   * @param secondarySlot the slot whose hover text named the secondary
+   */
+  protected void learnSupplySprites(int primarySlot, int secondarySlot) {
+    List<Rectangle> slots = controller().zones().getInventorySlots();
+    BufferedImage window = captureInventoryUncovered();
+    primarySprite = LearnedSprite.learn(window, slots.subList(0, BATCH));
+    if (primarySprite == null) {
+      stopAtStart("the first 14 inventory slots do not all hold " + primaryName);
+    }
+    secondarySprite = LearnedSprite.learn(window, slots.subList(BATCH, slots.size()));
+    if (secondarySprite == null) {
+      stopAtStart("the last 14 inventory slots do not all hold " + secondaryName);
+    }
+    if (scoreAt(primarySprite, window, slots.get(primarySlot)) > EXACT
+        || scoreAt(secondarySprite, window, slots.get(secondarySlot)) > EXACT) {
+      stopAtStart("the hovered items are not the ones filling the inventory");
+    }
+    primarySprite.save(new File(outputDir(), "primary.png"));
+    secondarySprite.save(new File(outputDir(), "secondary.png"));
+    logger.info(
+        "Making {}s from '{}' and '{}' ({} px and {} px pictures learned)",
+        productLabel(),
+        primaryName,
+        secondaryName,
+        primarySprite.pixels(),
+        secondarySprite.pixels());
   }
 
   /**
@@ -318,64 +352,6 @@ public abstract class CombineItemsScript extends BankStandingScript {
         || slotsOf(Item.SECONDARY, inventory).isEmpty();
   }
 
-  /** Prefers slots near {@code anchor}, the way a person clicks whatever is closest. */
-  protected int chooseSlotNear(List<Integer> slots, Point anchor) {
-    List<Rectangle> rects = controller().zones().getInventorySlots();
-    double[] weights = new double[slots.size()];
-    double total = 0;
-    for (int i = 0; i < slots.size(); i++) {
-      Rectangle r = rects.get(slots.get(i));
-      double d = anchor == null ? 0 : anchor.distance(r.getCenterX(), r.getCenterY());
-      weights[i] = Math.exp(-d / 120.0);
-      total += weights[i];
-    }
-    double pick = rng.nextDouble() * total;
-    for (int i = 0; i < slots.size(); i++) {
-      pick -= weights[i];
-      if (pick <= 0) {
-        return slots.get(i);
-      }
-    }
-    return slots.get(slots.size() - 1);
-  }
-
-  /** Empties the inventory into the bank. */
-  protected void deposit() {
-    for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      if (inventoryIsEmpty()) {
-        return;
-      }
-      Item[] inventory = scan();
-      List<Integer> made = slotsOf(Item.PRODUCT, inventory);
-      boolean onlyPotions =
-          made.size() == BATCH
-              && slotsOf(Item.PRIMARY, inventory).isEmpty()
-              && slotsOf(Item.SECONDARY, inventory).isEmpty();
-      if (onlyPotions && rng.nextDouble() < 0.3) {
-        // With withdraw quantity 14, clicking one of 14 potions deposits them all
-        Rectangle r =
-            controller()
-                .zones()
-                .getInventorySlots()
-                .get(chooseSlotNear(made, controller().mouse().getCurrentPosition()));
-        click("inventoryItem", inset(r, 4));
-      } else {
-        Rectangle button = findDepositButton();
-        if (button == null) {
-          fail("deposit button not visible");
-        }
-        click("depositButton", button);
-      }
-      if (waitFor(this::inventoryIsEmpty, 3000)) {
-        logger.info("Deposited inventory");
-        reactionPause();
-        return;
-      }
-      logger.warn("Inventory not empty after deposit (attempt {})", attempt);
-    }
-    fail("could not deposit the inventory");
-  }
-
   /**
    * Withdraws one batch of an item, clicking only once {@link #pointAtBankItem} agrees. A short
    * batch is still used, and the script stops at the next bank.
@@ -459,72 +435,6 @@ public abstract class CombineItemsScript extends BankStandingScript {
     return found;
   }
 
-  /**
-   * The hover text as captured once: the image, which checks use (see {@link HoverPhrase}), and the
-   * OCR's reading of it, which is only for names and logs since it drops and swaps letters.
-   *
-   * @param text the OCR's reading, without spaces
-   * @param image the hover text zone
-   */
-  protected record Hover(String text, BufferedImage image) {
-
-    /** Whether the hover text shows a phrase, e.g. "Use Dwarf weed -> Vial of water". */
-    public boolean shows(String phrase) {
-      return HoverPhrase.find(image, phrase).shown();
-    }
-
-    @Override
-    public String toString() {
-      return text;
-    }
-  }
-
-  /** Moves onto an inventory slot and captures the hover text there, without clicking. */
-  protected Hover hoverSlot(Rectangle slot) {
-    Point from = controller().mouse().getCurrentPosition();
-    Point p = target.pick("inventoryItem", inset(slot, 4), from);
-    controller().mouse().moveTo(p, target.speedFor(from, p));
-    lastInput = Instant.now();
-    waitRandomMillis(150, 350);
-    BufferedImage image = HoverPhrase.capture(this);
-    return new Hover(MouseOver.getText(image), image);
-  }
-
-  /**
-   * Confirms an item name read by the OCR against the screen, and puts back the spaces the OCR
-   * drops: "Dwarfweed" becomes "Dwarf weed". Checks then match the whole phrase, so a misread name
-   * would make every later check fail; better to stop at the start.
-   *
-   * @param hover the hover text over the item, "Use (item) / ..."
-   * @param ocrName the name as the OCR read it
-   * @return the name as shown, or {@code null} if the screen does not show "Use (ocrName)"
-   */
-  protected static String confirmName(Hover hover, String ocrName) {
-    if (ocrName.isBlank()) {
-      return null;
-    }
-    try {
-      HoverPhrase.Match m = HoverPhrase.findIgnoringSpaces(hover.image(), "Use" + ocrName);
-      return m.shown() ? m.text().replaceFirst("^Use ?", "") : null;
-    } catch (IllegalArgumentException e) {
-      return null; // a character the hover font lacks: a misread
-    }
-  }
-
-  /** Saves the hover text zone after a failed check, to see what the OCR misread. */
-  protected void saveHoverZone(String what) {
-    try {
-      File file =
-          new File(outputDir(), "hover_" + what + "_" + System.currentTimeMillis() + ".png");
-      file.getParentFile().mkdirs();
-      javax.imageio.ImageIO.write(
-          ScreenManager.captureZone(controller().zones().getMouseOver()), "png", file);
-      logger.info("Saved the hover text to {}", file);
-    } catch (java.io.IOException | RuntimeException e) {
-      logger.debug("Could not save the hover text: {}", e.getMessage());
-    }
-  }
-
   // ---------------------------------------------------------------------------------------------
   // Screen helpers
   // ---------------------------------------------------------------------------------------------
@@ -561,11 +471,6 @@ public abstract class CombineItemsScript extends BankStandingScript {
     return supply;
   }
 
-  /** How closely one inventory slot of a captured window matches a learned picture. */
-  protected static double scoreAt(LearnedSprite sprite, BufferedImage window, Rectangle slot) {
-    return matchScore(sprite, window.getSubimage(slot.x, slot.y, slot.width, slot.height));
-  }
-
   /** Indices of inventory slots holding the given item. */
   protected List<Integer> slotsOf(Item kind) {
     return slotsOf(kind, scan());
@@ -584,12 +489,10 @@ public abstract class CombineItemsScript extends BankStandingScript {
 
   /** Classifies every inventory slot from one capture of the window. */
   protected Item[] scan() {
-    BufferedImage window = ScreenManager.captureWindow();
-    List<Rectangle> slots = controller().zones().getInventorySlots();
+    List<BufferedImage> slots = inventorySlotImages();
     Item[] inventory = new Item[slots.size()];
     for (int i = 0; i < slots.size(); i++) {
-      Rectangle s = slots.get(i);
-      inventory[i] = classify(window.getSubimage(s.x, s.y, s.width, s.height));
+      inventory[i] = classify(slots.get(i));
     }
     return inventory;
   }
@@ -602,18 +505,6 @@ public abstract class CombineItemsScript extends BankStandingScript {
       }
     }
     return true;
-  }
-
-  /**
-   * The best match of a picture anywhere in a region, in region coordinates, whatever its score.
-   */
-  protected MatchResult bestMatch(LearnedSprite sprite, Rectangle region) {
-    BufferedImage window = ScreenManager.captureWindow();
-    Rectangle r = region.intersection(new Rectangle(0, 0, window.getWidth(), window.getHeight()));
-    MatchResult m =
-        TemplateMatching.match(
-            sprite.image(), window.getSubimage(r.x, r.y, r.width, r.height), 1.0);
-    return m.bounds() == null ? null : m;
   }
 
   // ---------------------------------------------------------------------------------------------

@@ -2,10 +2,7 @@ package com.chromascape.scripts.herbcleaner;
 
 import com.chromascape.base.banking.BankStandingScript;
 import com.chromascape.base.banking.LearnedSprite;
-import com.chromascape.utils.actions.MouseOver;
-import com.chromascape.utils.core.screen.topology.TemplateMatching;
 import com.chromascape.utils.core.screen.window.ScreenManager;
-import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.io.File;
@@ -59,93 +56,75 @@ public class HerbCleanerScript extends BankStandingScript {
     return "Start with a full inventory of one kind of grimy herb.";
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // The loop's steps
+  // ---------------------------------------------------------------------------------------------
+
   @Override
-  protected void onFirstCycle() {
-    ensureInventory();
-    learnGrimy();
-    startSession();
+  protected boolean readyToWork() {
+    return !slotsOf(Herb.GRIMY).isEmpty();
   }
 
   @Override
-  protected void cycle() {
-    if (!slotsOf(Herb.GRIMY).isEmpty()) {
-      cleanInventory();
-      inventories++;
-      logger.info("Inventories cleaned this session: {}", inventories);
-      afkBreak();
-    } else if (firstCycle) {
-      waitRandomMillis(1500, 4000);
-    } else {
-      afkBreak();
-    }
-    firstCycle = false;
-
-    if (sessionOver()) {
-      logger.info("Session length reached; banking and logging out");
-      openBank();
-      deposit();
-      closeBank();
-      logoutAndStop("session complete");
-      return;
-    }
-
-    openBank();
-    deposit();
-    if (!withdrawGrimy()) {
-      closeBank();
-      logoutAndStop("out of grimy herbs");
-      return;
-    }
-    closeBank();
+  protected void processInventory() {
+    cleanInventory();
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // Learning which herb to clean
-  // ---------------------------------------------------------------------------------------------
+  @Override
+  protected String restock() {
+    return withdrawGrimy() ? null : "out of grimy herbs";
+  }
+
+  @Override
+  protected boolean inventoryCleared() {
+    return inventoryHasNoHerbs();
+  }
+
+  /** With withdraw quantity "All", clicking one clean herb deposits all of them. */
+  @Override
+  protected List<Integer> depositStack() {
+    return slotsOf(Herb.CLEAN);
+  }
 
   /**
-   * Hovers a herb to confirm the game offers to clean it, then learns its picture from the
-   * inventory. Stops the script if the inventory is not full of one kind of grimy herb.
+   * Reads the herb's name from its hover text ("Clean Grimy dwarf weed"), then learns its picture
+   * from the inventory. Stops the script if the inventory is not full of one kind of grimy herb.
    */
-  private void learnGrimy() {
+  @Override
+  protected void learnSupplies() {
     List<Rectangle> slots = controller().zones().getInventorySlots();
-    int slot = rng.nextInt(slots.size());
-    Point from = controller().mouse().getCurrentPosition();
-    Point p = target.pick("inventoryHerb", inset(slots.get(slot), 4), from);
-    controller().mouse().moveTo(p, target.speedFor(from, p));
-    lastInput = Instant.now();
-    waitRandomMillis(250, 500);
-    String hover = MouseOver.getText(this);
-    String lower = hover.toLowerCase(Locale.ROOT);
-    if (!hoverOffers(hover, "clean")) {
-      stopAtStart("hovered item reads '" + hover + "', not a herb to clean");
+    NamedItem herb = readItemName(range(0, slots.size()), "Clean", HerbCleanerScript::grimyName);
+    if (herb.name() == null) {
+      saveHoverZone("start_herb");
+      stopAtStart("hovered item reads '" + herb.hover() + "', not a herb to clean");
     }
-    int at = lower.indexOf("grimy");
-    if (at >= 0) {
-      herbName = hover.substring(at).trim().replaceAll("\\s*/.*$", "");
-    }
+    herbName = herb.name();
 
-    // Move away so the hover text and cursor do not cover any slot while learning
-    waitRandomMillis(200, 600);
-    driftIntoGameView();
-    waitRandomMillis(300, 700);
-
-    BufferedImage window = ScreenManager.captureWindow();
+    BufferedImage window = captureInventoryUncovered();
     LearnedSprite sprite = LearnedSprite.learn(window, slots);
     if (sprite == null) {
       stopAtStart("the inventory is not full of one kind of grimy herb");
     }
     grimySprite = sprite;
-    Rectangle hovered = slots.get(slot);
-    double score =
-        matchScore(sprite, window.getSubimage(hovered.x, hovered.y, hovered.width, hovered.height));
-    if (score > EXACT) {
+    if (scoreAt(sprite, window, slots.get(herb.slot())) > EXACT) {
       grimySprite = null;
       stopAtStart("the hovered herb is not the one filling the inventory");
     }
-    sprite.save(new java.io.File(LEARNED_DIR, "grimy.png"));
+    sprite.save(new File(LEARNED_DIR, "grimy.png"));
     logger.info(
         "Cleaning '{}' ({} px picture learned from the inventory)", herbName, sprite.pixels());
+  }
+
+  /**
+   * The herb's name in the OCR's reading of "Clean Grimy dwarf weed / 1 more options", which drops
+   * spaces and sometimes the "/": "Grimydwarfweed".
+   */
+  static String grimyName(String ocrText) {
+    int at = ocrText.toLowerCase(Locale.ROOT).indexOf("grimy");
+    if (at < 0) {
+      return "";
+    }
+    return ocrText.substring(at).replaceAll("/.*$", "").replaceAll("\\d*moreoptions?$", "").trim();
   }
 
   /** Learns the clean herb's picture from an inventory that has just been cleaned. */
@@ -163,7 +142,7 @@ public class HerbCleanerScript extends BankStandingScript {
       return;
     }
     cleanSprite = sprite;
-    sprite.save(new java.io.File(LEARNED_DIR, "clean.png"));
+    sprite.save(new File(LEARNED_DIR, "clean.png"));
     logger.info("Learned the clean herb's picture ({} px)", sprite.pixels());
   }
 
@@ -186,7 +165,7 @@ public class HerbCleanerScript extends BankStandingScript {
       int slot = chooseSlotNearMouse(grimySlots);
       Rectangle slotRect = controller().zones().getInventorySlots().get(slot);
       // Glance at the hover text first: never "Use" a clean herb by mistake
-      if (!clickIfHoverSays("inventoryHerb", inset(slotRect, 4), "clean")) {
+      if (!clickIfHoverShows("inventoryHerb", inset(slotRect, 4), "Clean " + herbName)) {
         reactionPause();
         continue;
       }
@@ -229,59 +208,6 @@ public class HerbCleanerScript extends BankStandingScript {
     fail("could not finish cleaning the inventory");
   }
 
-  /** Prefers herbs near the cursor, the way a person clicks whatever is closest. */
-  private int chooseSlotNearMouse(List<Integer> slots) {
-    Point mouse = controller().mouse().getCurrentPosition();
-    List<Rectangle> rects = controller().zones().getInventorySlots();
-    double[] weights = new double[slots.size()];
-    double total = 0;
-    for (int i = 0; i < slots.size(); i++) {
-      Rectangle r = rects.get(slots.get(i));
-      double d = mouse == null ? 0 : mouse.distance(r.getCenterX(), r.getCenterY());
-      weights[i] = Math.exp(-d / 120.0);
-      total += weights[i];
-    }
-    double pick = rng.nextDouble() * total;
-    for (int i = 0; i < slots.size(); i++) {
-      pick -= weights[i];
-      if (pick <= 0) {
-        return slots.get(i);
-      }
-    }
-    return slots.get(slots.size() - 1);
-  }
-
-  /** Empties the inventory into the bank. */
-  private void deposit() {
-    for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      boolean viaHerb = rng.nextDouble() < 0.3;
-      if (viaHerb) {
-        // With withdraw quantity "All", clicking one clean herb deposits all of them
-        List<Integer> clean = slotsOf(Herb.CLEAN);
-        if (!clean.isEmpty()) {
-          Rectangle r = controller().zones().getInventorySlots().get(chooseSlotNearMouse(clean));
-          click("inventoryHerb", inset(r, 4));
-        } else {
-          viaHerb = false;
-        }
-      }
-      if (!viaHerb) {
-        Rectangle button = findDepositButton();
-        if (button == null) {
-          fail("deposit button not visible");
-        }
-        click("depositButton", button);
-      }
-      if (waitFor(this::inventoryHasNoHerbs, 3000)) {
-        logger.info("Deposited inventory");
-        reactionPause();
-        return;
-      }
-      logger.warn("Inventory not empty after deposit (attempt {})", attempt);
-    }
-    fail("could not deposit the inventory");
-  }
-
   /**
    * Withdraws grimy herbs.
    *
@@ -305,42 +231,6 @@ public class HerbCleanerScript extends BankStandingScript {
     }
     fail("could not withdraw grimy herbs");
     return false;
-  }
-
-  /**
-   * Moves to a point in {@code rect} and clicks only if the hover text contains {@code word}.
-   *
-   * @return whether it clicked
-   */
-  private boolean clickIfHoverSays(String key, Rectangle rect, String word) {
-    Point from = controller().mouse().getCurrentPosition();
-    Point p = target.pick(key, rect, from);
-    controller().mouse().moveTo(p, target.speedFor(from, p));
-    lastInput = Instant.now();
-    waitRandomMillis(120, 300);
-    String hover = MouseOver.getText(this);
-    if (!hoverOffers(hover, word)) {
-      logger.warn("Hover text '{}' does not offer '{}'; not clicking", hover, word);
-      return false;
-    }
-    controller().mouse().leftClick();
-    lastInput = Instant.now();
-    return true;
-  }
-
-  /**
-   * Whether the hover text offers {@code word}. The OCR sometimes drops letters of the white action
-   * word when the scene behind the text is bright (e.g. "Clean" read as "Cln"), so for "clean" a
-   * grimy herb whose action is not "Use" also counts: its left-click option is always Clean. The
-   * "y" of "Grimy" is often lost too ("nGrimIwarfweed"), so "grim" is enough. The slot was already
-   * picked by its grimy picture; this only guards against using a clean herb.
-   */
-  static boolean hoverOffers(String hover, String word) {
-    String lower = hover.toLowerCase(Locale.ROOT);
-    if (lower.contains(word)) {
-      return true;
-    }
-    return word.equals("clean") && lower.contains("grim") && !lower.startsWith("use");
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -388,12 +278,10 @@ public class HerbCleanerScript extends BankStandingScript {
 
   /** Indices of inventory slots holding the given kind of herb. */
   private List<Integer> slotsOf(Herb kind) {
-    BufferedImage window = ScreenManager.captureWindow();
-    List<Rectangle> slots = controller().zones().getInventorySlots();
+    List<BufferedImage> slots = inventorySlotImages();
     List<Integer> result = new ArrayList<>();
     for (int i = 0; i < slots.size(); i++) {
-      Rectangle s = slots.get(i);
-      if (classify(window.getSubimage(s.x, s.y, s.width, s.height)) == kind) {
+      if (classify(slots.get(i)) == kind) {
         result.add(i);
       }
     }
@@ -403,13 +291,5 @@ public class HerbCleanerScript extends BankStandingScript {
   /** True when no herbs of either kind remain in the inventory. */
   private boolean inventoryHasNoHerbs() {
     return slotsOf(Herb.GRIMY).isEmpty() && slotsOf(Herb.CLEAN).isEmpty();
-  }
-
-  private Rectangle findInRegion(String template, Rectangle region) {
-    return locate(img -> TemplateMatching.match(template, img, MATCH), region);
-  }
-
-  private Rectangle findSprite(LearnedSprite sprite, Rectangle region) {
-    return locate(img -> TemplateMatching.match(sprite.image(), img, MATCH), region);
   }
 }

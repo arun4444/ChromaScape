@@ -1,8 +1,7 @@
 package com.chromascape.scripts.unfpotions;
 
-import static com.chromascape.base.banking.HoverText.itemName;
-
 import com.chromascape.base.banking.CombineItemsScript;
+import com.chromascape.base.banking.HoverText;
 import com.chromascape.base.banking.LearnedSprite;
 import com.chromascape.utils.core.screen.window.ScreenManager;
 import java.awt.Rectangle;
@@ -51,63 +50,34 @@ public class UnfPotionScript extends CombineItemsScript {
     return "Start with 14 clean herbs in the first 14 slots and 14 vials of water in the last 14.";
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // Learning the supplies
-  // ---------------------------------------------------------------------------------------------
-
   /**
-   * Checks the hover text of a herb and a vial, then learns both pictures from the inventory: the
-   * herb from the first 14 slots and the vial from the last 14. Stops if the inventory is not laid
-   * out like that.
+   * Reads the herb's name from its hover text, checks a vial's, then learns both pictures from the
+   * inventory: the herb from the first 14 slots and the vial from the last 14. Stops if the
+   * inventory is not laid out like that.
    */
   @Override
   protected void learnSupplies() {
     secondaryName = "vials of water";
-    List<Rectangle> slots = controller().zones().getInventorySlots();
 
-    int herbSlot = rng.nextInt(BATCH);
-    Hover hover = hoverSlot(slots.get(herbSlot));
-    // "UseDwarfweed/2moreoptions": the OCR drops spaces, which confirmName puts back
-    String herb = confirmName(hover, itemName(hover.text()));
-    String lower = herb == null ? "" : herb.toLowerCase(Locale.ROOT);
-    if (herb == null || lower.startsWith("grimy") || lower.contains("vial")) {
+    // "Use Dwarf weed": a grimy herb offers "Clean" instead, so it never confirms
+    NamedItem herb = readItemName(range(0, BATCH), "Use", HoverText::itemName);
+    String lower = herb.name() == null ? "" : herb.name().toLowerCase(Locale.ROOT);
+    if (herb.name() == null || lower.contains("vial") || lower.contains("(unf)")) {
       saveHoverZone("start_herb");
-      stopAtStart("hovered slot " + (herbSlot + 1) + " reads '" + hover + "', not a clean herb");
+      stopAtStart(
+          "hovered slot " + (herb.slot() + 1) + " reads '" + herb.hover() + "', not a clean herb");
     }
-    primaryName = herb;
+    primaryName = herb.name();
     reactionPause();
+
+    List<Rectangle> slots = controller().zones().getInventorySlots();
     int vialSlot = BATCH + rng.nextInt(slots.size() - BATCH);
-    hover = hoverSlot(slots.get(vialSlot));
+    Hover hover = hoverSlot(slots.get(vialSlot));
     if (!hover.shows("Use " + VIAL)) {
       saveHoverZone("start_vial");
       stopAtStart("hovered slot " + (vialSlot + 1) + " reads '" + hover + "', not a vial of water");
     }
-
-    // Move away so the hover text and cursor do not cover any slot while learning
-    waitRandomMillis(200, 600);
-    driftIntoGameView();
-    waitRandomMillis(300, 700);
-
-    BufferedImage window = ScreenManager.captureWindow();
-    primarySprite = LearnedSprite.learn(window, slots.subList(0, BATCH));
-    if (primarySprite == null) {
-      stopAtStart("the first 14 inventory slots do not all hold the same herb");
-    }
-    secondarySprite = LearnedSprite.learn(window, slots.subList(BATCH, slots.size()));
-    if (secondarySprite == null) {
-      stopAtStart("the last 14 inventory slots do not all hold vials of water");
-    }
-    if (scoreAt(primarySprite, window, slots.get(herbSlot)) > EXACT
-        || scoreAt(secondarySprite, window, slots.get(vialSlot)) > EXACT) {
-      stopAtStart("the hovered items are not the ones filling the inventory");
-    }
-    primarySprite.save(new File(LEARNED_DIR, "herb.png"));
-    secondarySprite.save(new File(LEARNED_DIR, "vial.png"));
-    logger.info(
-        "Making unfinished potions from '{}' ({} px herb, {} px vial pictures learned)",
-        primaryName,
-        primarySprite.pixels(),
-        secondarySprite.pixels());
+    learnSupplySprites(herb.slot(), vialSlot);
   }
 
   @Override
