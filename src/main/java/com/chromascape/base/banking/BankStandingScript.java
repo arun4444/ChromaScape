@@ -132,6 +132,9 @@ public abstract class BankStandingScript extends BaseScript {
   /** Slots hovered at the start before giving up on reading an item's name. */
   protected static final int START_READS = 3;
 
+  /** Points on a banker hovered in one bank attempt before trying it afresh. */
+  protected static final int BANKER_HOVERS = 3;
+
   protected final Random rng = new Random(new SecureRandom().nextLong());
 
   protected final HumanTarget target = new HumanTarget();
@@ -264,31 +267,40 @@ public abstract class BankStandingScript extends BaseScript {
       }
 
       ChromaObj chosen = banker;
-      Point from = controller().mouse().getCurrentPosition();
-      Point p =
-          target.pick(
-              "banker",
-              chosen.boundingBox(),
-              from,
-              pt -> ColourContours.isPointInContour(pt, chosen.contour()));
-      if (p == null) {
-        return false;
+      Rectangle box = chosen.boundingBox();
+      lastBanker = new Point((int) box.getCenterX(), (int) box.getCenterY());
+      // The outline is filled in, so its edge and the gaps between limbs are floor; aim well
+      // inside it, where the banker's body is
+      double margin = Math.max(6, Math.min(box.width, box.height) * 0.2);
+      for (int tries = 1; tries <= BANKER_HOVERS; tries++) {
+        Point from = controller().mouse().getCurrentPosition();
+        Point p =
+            target.pick(
+                "banker",
+                box,
+                from,
+                pt -> ColourContours.depthInContour(pt, chosen.contour()) >= margin);
+        if (p == null) {
+          logger.warn("No point well inside the banker's outline ({}x{})", box.width, box.height);
+          return false;
+        }
+        controller().mouse().moveTo(p, target.speedFor(from, p));
+        // Glance at the hover text before committing, like a person would; the first capture
+        // after a move can still show what was under the cursor before
+        String hover = "";
+        for (int read = 0; read < HOVER_READS && !hover.contains("bank"); read++) {
+          waitRandomMillis(120, 300);
+          hover = MouseOver.getText(this).toLowerCase(Locale.ROOT);
+        }
+        if (hover.contains("bank")) {
+          controller().mouse().leftClick();
+          lastInput = Instant.now();
+          return true;
+        }
+        logger.warn("Hover text '{}' is not a banker (try {}); not clicking", hover, tries);
+        saveFrame("banker_hover");
       }
-      controller().mouse().moveTo(p, target.speedFor(from, p));
-      lastBanker =
-          new Point(
-              (int) chosen.boundingBox().getCenterX(), (int) chosen.boundingBox().getCenterY());
-
-      // Glance at the hover text before committing, like a person would
-      waitRandomMillis(120, 350);
-      String hover = MouseOver.getText(this).toLowerCase(Locale.ROOT);
-      if (!hover.contains("bank")) {
-        logger.warn("Hover text '{}' is not a banker; not clicking", hover);
-        return false;
-      }
-      controller().mouse().leftClick();
-      lastInput = Instant.now();
-      return true;
+      return false;
     } finally {
       for (ChromaObj obj : objs) {
         obj.release();

@@ -209,4 +209,17 @@ public class ColourContours {
       return pointPolygonTest(contour, point2f, false) > 0;
     }
   }
+
+  /**
+   * How far a point lies inside a contour, in pixels from its nearest edge.
+   *
+   * @param point the point, in the contour's coordinates
+   * @param contour the contour
+   * @return the distance to the edge; zero or negative if the point is on or outside it
+   */
+  public static double depthInContour(Point point, Mat contour) {
+    try (Point2f point2f = new Point2f(point.x, point.y)) {
+      return pointPolygonTest(contour, point2f, true);
+    }
+  }
 }
