@@ -403,6 +403,7 @@ public abstract class CombineItemsScript extends BankStandingScript {
         return true;
       }
       logger.warn("Withdraw of {} did not arrive in inventory (attempt {})", name, attempt);
+      saveFrame("withdraw_missing_" + kind.name().toLowerCase(Locale.ROOT));
     }
     fail("could not withdraw " + name);
     return false;

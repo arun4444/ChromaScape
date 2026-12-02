@@ -140,6 +140,19 @@ public class UnfPotionScript extends CombineItemsScript {
   }
 
   /**
+   * Clicks a vial in the bank only once the hover text names it: its picture matches loosely, so
+   * the best match can be a gap or a look-alike, and clicking that withdraws nothing. Herbs match
+   * exactly and are clicked without the check.
+   */
+  @Override
+  protected boolean pointAtBankItem(Rectangle found, String name) {
+    if (name.equals(secondaryName)) {
+      return hoverShows("bankItem", found, VIAL);
+    }
+    return super.pointAtBankItem(found, name);
+  }
+
+  /**
    * Only a vial of water and an unfinished potion share an outline; a herb never looks like the
    * potion.
    */
