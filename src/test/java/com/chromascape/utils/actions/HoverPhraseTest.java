@@ -61,6 +61,15 @@ class HoverPhraseTest {
   }
 
   @Test
+  void rejectsWrongEndingAfterMatchingStart() throws IOException {
+    // Nothing selected: these once passed on the strength of the matching start alone
+    assertNotShown("hover_dwarf_weed_options.png", "Use Dwarf weed ->");
+    assertNotShown("hover_cadantine_light_floor.png", "Use Cadantine potion (unf) ->");
+    assertShown("hover_use_on_berries_light_floor.png", "Use Cadantine potion (unf) ->");
+    assertShown("hover_use_cadantine.png", "Use Cadantine ->");
+  }
+
+  @Test
   void findsNothingWithoutHoverText() throws IOException {
     for (String phrase : new String[] {"Use", "Inventory", "Vial of water", "Walk here"}) {
       assertNotShown("hover_none.png", phrase);

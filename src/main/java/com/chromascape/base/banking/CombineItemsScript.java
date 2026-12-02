@@ -200,6 +200,7 @@ public abstract class CombineItemsScript extends BankStandingScript {
       closeBank();
     }
     int startPrimaries = slotsOf(Item.PRIMARY).size();
+    boolean started = false;
     for (int attempt = 1; attempt <= MAX_ATTEMPTS + 1; attempt++) {
       if (suppliesUsedUp()) {
         break;
@@ -215,6 +216,7 @@ public abstract class CombineItemsScript extends BankStandingScript {
         reactionPause();
         continue;
       }
+      started = true;
       if (waitWhileMaking()) {
         break;
       }
@@ -222,6 +224,9 @@ public abstract class CombineItemsScript extends BankStandingScript {
       reactionPause();
     }
     if (!suppliesUsedUp()) {
+      if (!started) {
+        fail("could not use " + primaryName + " on " + secondaryName + " (see the saved pictures)");
+      }
       // Making only one at a time means the make dialog's quantity is not set to "All"
       fail("could not finish making the inventory (is the make dialog's quantity set to All?)");
     }

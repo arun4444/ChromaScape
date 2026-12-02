@@ -33,6 +33,13 @@ public final class HoverPhrase {
   /** The share of pixel checks a phrase must pass to count as shown. */
   public static final double THRESHOLD = 0.95;
 
+  /**
+   * The share of its own pixel checks every letter must pass. Without it a long phrase whose start
+   * matches can pass with a wrong ending: "Use Dwarf weed ->" over "Use Dwarf weed / 2 more
+   * options".
+   */
+  public static final double LETTER_THRESHOLD = 0.8;
+
   /** A shadow pixel has no channel brighter than this; blending lifts it a little off black. */
   private static final int SHADOW_MAX = 50;
 
@@ -54,12 +61,16 @@ public final class HoverPhrase {
    * @param score the share of pixel checks passed, from 0 to 1
    * @param x the left edge of the phrase's first letter in the capture
    * @param text the phrase as matched; with {@link #findIgnoringSpaces}, where the spaces fell
+   * @param worstLetter the lowest share of pixel checks passed by any one letter
    */
-  public record Match(double score, int x, String text) {
+  public record Match(double score, int x, String text, double worstLetter) {
 
-    /** Whether the phrase is shown, i.e. the score reaches {@link #THRESHOLD}. */
+    /**
+     * Whether the phrase is shown: the score reaches {@link #THRESHOLD} and every letter reaches
+     * {@link #LETTER_THRESHOLD}.
+     */
     public boolean shown() {
-      return score >= THRESHOLD;
+      return score >= THRESHOLD && worstLetter >= LETTER_THRESHOLD;
     }
   }
 
@@ -142,6 +153,7 @@ public final class HoverPhrase {
     int positions = width + shift;
     int bestGood = -1;
     int bestEnd = 0;
+    int bestRow = 0;
     int[][] bestFrom = null;
     boolean[][] bestSpace = null;
 
@@ -183,17 +195,20 @@ public final class HoverPhrase {
         if (dp[p] > bestGood) {
           bestGood = dp[p];
           bestEnd = p;
+          bestRow = row;
           bestFrom = from;
           bestSpace = space;
         }
       }
     }
     if (bestGood < 0) {
-      return new Match(0, 0, phrase);
+      return new Match(0, 0, phrase, 0);
     }
 
-    // Walk back from the last letter to find the first letter and where spaces fell
+    // Walk back from the last letter to find the first letter, where spaces fell and how well each
+    // letter matched on its own
     StringBuilder text = new StringBuilder();
+    double worst = letterScore(glyphs[n - 1], level, bestEnd - shift, bestRow);
     int p = bestEnd;
     for (int i = n - 1; i > 0; i--) {
       text.insert(0, phrase.charAt(i));
@@ -201,9 +216,17 @@ public final class HoverPhrase {
         text.insert(0, ' ');
       }
       p = bestFrom[i][p];
+      worst = Math.min(worst, letterScore(glyphs[i - 1], level, p - shift, bestRow));
     }
     text.insert(0, phrase.charAt(0));
-    return new Match((double) bestGood / checks, p - shift, text.toString());
+    return new Match((double) bestGood / checks, p - shift, text.toString(), worst);
+  }
+
+  /**
+   * The share of a letter's pixel checks that pass at (x, y); 1 for a letter with none (a space).
+   */
+  private static double letterScore(Glyph g, int[][] level, int x, int y) {
+    return g.checks() == 0 ? 1 : (double) good(g, level, x, y) / g.checks();
   }
 
   /** How many of a letter's pixel checks pass with its top-left corner at (x, y). */
