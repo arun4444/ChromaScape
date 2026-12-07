@@ -1,6 +1,7 @@
 package com.chromascape.utils.core.input.mouse;
 
 import com.chromascape.base.BaseScript;
+import com.chromascape.utils.core.input.InputClock;
 import com.chromascape.utils.core.input.remoteinput.MouseButton;
 import com.chromascape.utils.core.input.remoteinput.RemoteInput;
 import com.chromascape.utils.core.state.BotState;
@@ -195,6 +196,7 @@ public class VirtualMouseUtils {
       BaseScript.waitMillis(clickHoldMillis());
       input.releaseMouse(button);
     }
+    InputClock.mark();
   }
 
   /**
@@ -256,6 +258,7 @@ public class VirtualMouseUtils {
         input.holdMouse(button);
       }
     }
+    InputClock.mark();
   }
 
   /**

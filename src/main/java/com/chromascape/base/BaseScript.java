@@ -1,10 +1,20 @@
 package com.chromascape.base;
 
 import com.chromascape.controller.Controller;
+import com.chromascape.utils.actions.HumanPacing;
+import com.chromascape.utils.actions.HumanPacing.Break;
+import com.chromascape.utils.actions.HumanPacing.BreakKind;
+import com.chromascape.utils.actions.HumanTarget;
+import com.chromascape.utils.core.input.InputClock;
 import com.chromascape.utils.core.runtime.exception.ScriptStoppedException;
+import com.chromascape.utils.core.screen.window.ScreenManager;
 import com.chromascape.utils.core.state.BotState;
 import com.chromascape.utils.core.state.StateManager;
 import com.chromascape.utils.core.statistics.StatisticsManager;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.security.SecureRandom;
+import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -17,6 +27,11 @@ import org.apache.logging.log4j.Logger;
  *
  * <p>Manages the underlying Controller instance. Subclasses should override {@link #cycle()} to
  * define the script's main logic.
+ *
+ * <p>Every script is paced by a {@link HumanPacing} model: {@link #waitRandomMillis} leans towards
+ * its shorter or longer end with the player's mood and fatigue, and between cycles the script takes
+ * irregular breaks (see {@link #betweenCycles()}). Override {@link #takesScheduledBreaks()} to turn
+ * the breaks off, e.g. for a one-off or diagnostic script.
  */
 public abstract class BaseScript {
   private final Controller controller;
@@ -24,6 +39,18 @@ public abstract class BaseScript {
   private volatile boolean running = true;
   private Thread scriptThread;
   private boolean initialised = false;
+
+  /** The pacing of the script running on this thread, for the static wait helpers. */
+  private static final ThreadLocal<HumanPacing> CURRENT_PACING = new ThreadLocal<>();
+
+  /** Keep the gap between clicks or key presses under the game's 5 minute idle logout. */
+  protected static final long MAX_IDLE_MS = 270_000;
+
+  protected final Random rng = new Random(new SecureRandom().nextLong());
+
+  protected final HumanTarget target = new HumanTarget();
+
+  protected final HumanPacing pacing = new HumanPacing();
 
   /** Constructs a BaseScript. */
   public BaseScript() {
@@ -41,6 +68,7 @@ public abstract class BaseScript {
    */
   public final void run() {
     scriptThread = Thread.currentThread();
+    CURRENT_PACING.set(pacing);
     controller.init();
     StatisticsManager.reset();
 
@@ -57,6 +85,9 @@ public abstract class BaseScript {
             initialised = true;
           }
           cycle();
+          if (running) {
+            betweenCycles();
+          }
         } catch (ScriptStoppedException e) {
           logger.error("Cycle interrupted: {}", e.getMessage());
           break;
@@ -68,6 +99,7 @@ public abstract class BaseScript {
       }
     } finally {
       logger.info("Stopping and cleaning up.");
+      CURRENT_PACING.remove();
       controller.shutdown();
     }
     logger.info("Finished running script.");
@@ -123,7 +155,9 @@ public abstract class BaseScript {
    * Pauses the current thread for a random duration between {@code min} and {@code max}
    * milliseconds (inclusive).
    *
-   * <p>This method internally calls {@link #waitMillis(long)} with a randomly generated delay.
+   * <p>The duration is not uniform: it tapers off towards both ends, and on a script's thread it
+   * leans towards {@code min} while the player is focused and fresh and towards {@code max} while
+   * distracted or tired (see {@link HumanPacing#between}). It never leaves the range.
    *
    * @param min the minimum number of milliseconds to sleep (inclusive)
    * @param max the maximum number of milliseconds to sleep (inclusive)
@@ -134,7 +168,11 @@ public abstract class BaseScript {
     if (min > max) {
       throw new IllegalArgumentException("min must be less than or equal to max");
     }
-    waitMillis(ThreadLocalRandom.current().nextLong(min, max + 1));
+    HumanPacing pacing = CURRENT_PACING.get();
+    waitMillis(
+        pacing != null
+            ? pacing.between(min, max)
+            : HumanPacing.between(min, max, ThreadLocalRandom.current()));
   }
 
   /**
@@ -160,6 +198,168 @@ public abstract class BaseScript {
    */
   protected void cycle() {
     // override this
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Human pacing and breaks
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Runs after every cycle. By default takes a break when {@link HumanPacing#scheduledBreak()} says
+   * one is due, if {@link #takesScheduledBreaks()}. Scripts that pace their own breaks between
+   * tasks override this.
+   */
+  protected void betweenCycles() {
+    if (!takesScheduledBreaks()) {
+      return;
+    }
+    Break b = pacing.scheduledBreak();
+    if (b != null) {
+      takeBreak(b);
+    }
+  }
+
+  /**
+   * Whether {@link #betweenCycles()} takes breaks. Override to return {@code false} for scripts
+   * that should run without them, e.g. a screenshot or a diagnostic.
+   *
+   * @return {@code true} by default
+   */
+  protected boolean takesScheduledBreaks() {
+    return true;
+  }
+
+  /**
+   * A human reaction delay between two steps: usually around half a second, varying with mood and
+   * fatigue, occasionally a hesitation or a lapse of several seconds.
+   */
+  protected void reactionPause() {
+    waitMillis(pacing.reactionMillis());
+  }
+
+  /**
+   * Takes a break: leaves the cursor still, nudges it, or moves it off the client, depending on the
+   * break's length. Breaks longer than the game's idle logout are split by a {@link #checkIn()}, as
+   * when someone comes back for a moment before leaving again.
+   *
+   * @param b the break, e.g. from {@link HumanPacing#idleAfterTask()}
+   */
+  protected void takeBreak(Break b) {
+    if (b.kind() != BreakKind.NOTICE) {
+      logger.info(
+          "Break: {} ({} mood)", b, pacing.mood().name().toLowerCase(java.util.Locale.ROOT));
+    }
+    long end = System.currentTimeMillis() + b.millis();
+    double r = rng.nextDouble();
+    switch (b.kind()) {
+      case NOTICE -> {}
+      case GLANCE -> {
+        if (r < 0.3) {
+          waitRandomMillis(300, 2500);
+          driftWithinGame();
+        }
+      }
+      case SHORT -> {
+        waitRandomMillis(800, 5000);
+        if (r < 0.4) {
+          moveOffWindow();
+        } else if (r < 0.75) {
+          driftWithinGame();
+        }
+      }
+      case LONG, AWAY -> {
+        // Leave the cursor where it is for a moment before wandering off
+        waitRandomMillis(1500, 6000);
+        if (r < 0.7) {
+          moveOffWindow();
+        } else if (r < 0.9) {
+          driftWithinGame();
+        }
+      }
+      default -> {}
+    }
+    while (true) {
+      long remaining = end - System.currentTimeMillis();
+      if (remaining <= 0) {
+        return;
+      }
+      // Come back before the idle logout, at a different point each time
+      long budget = MAX_IDLE_MS - InputClock.sinceLastMillis();
+      long checkInAt =
+          pacing.between(Math.max(1_000, budget / 2), Math.max(1_000, budget - 15_000));
+      if (remaining <= budget - 10_000) {
+        waitMillis(remaining);
+        return;
+      }
+      waitMillis(Math.max(0, checkInAt));
+      checkIn();
+    }
+  }
+
+  /**
+   * A brief return during a long break that clicks or presses something harmless so the game does
+   * not log out for idling. By default opens the skills tab, as if checking progress, then the
+   * inventory tab again; with neither tab mapped it taps the Up arrow (camera pitch) instead.
+   */
+  protected void checkIn() {
+    logger.info("Checking in to stay logged in");
+    Rectangle skills = controller.zones().getCtrlPanel().get("skillsTab");
+    Rectangle inventory = controller.zones().getCtrlPanel().get("inventoryTab");
+    if (skills != null && inventory != null) {
+      click("skillsTab", skills);
+      waitMillis(pacing.reactionMillis() + pacing.between(800, 4000));
+      click("inventoryTab", inventory);
+    } else {
+      pressKey(java.awt.event.KeyEvent.VK_UP);
+    }
+    waitRandomMillis(1000, 3000);
+    if (rng.nextDouble() < 0.6) {
+      moveOffWindow();
+    }
+  }
+
+  /** Moves to a human-chosen point in {@code rect} and left-clicks it. */
+  protected void click(String key, Rectangle rect) {
+    Point from = controller.mouse().getCurrentPosition();
+    Point p = target.pick(key, rect, from);
+    controller.mouse().moveTo(p, target.speedFor(from, p));
+    waitRandomMillis(40, 160); // settle before pressing
+    controller.mouse().leftClick();
+  }
+
+  /** Presses and releases a key, with a human-length hold. */
+  protected void pressKey(int keyCode) {
+    controller.keyboard().sendKeyDown(keyCode);
+    waitRandomMillis(60, 130);
+    controller.keyboard().sendKeyRelease(keyCode);
+  }
+
+  /** Moves the cursor just outside the client, as when switching to another window. */
+  protected void moveOffWindow() {
+    Rectangle w = ScreenManager.getWindowBounds();
+    Point p =
+        switch (rng.nextInt(3)) {
+          case 0 -> new Point(w.width + 15 + rng.nextInt(120), rng.nextInt(w.height));
+          case 1 -> new Point(rng.nextInt(w.width), w.height + 15 + rng.nextInt(80));
+          default -> new Point(rng.nextInt(w.width), -15 - rng.nextInt(60));
+        };
+    Point from = controller.mouse().getCurrentPosition();
+    controller.mouse().moveTo(p, target.speedFor(from, p));
+    // Switching to another window takes focus away from the client shortly after
+    waitRandomMillis(200, 900);
+    controller.mouse().releaseFocus();
+  }
+
+  /** Small idle drift inside the game view, like a hand resting on the mouse. */
+  protected void driftWithinGame() {
+    Point from = controller.mouse().getCurrentPosition();
+    if (from == null) {
+      return;
+    }
+    Rectangle w = ScreenManager.getWindowBounds();
+    int x = Math.max(5, Math.min(w.width - 5, from.x + (int) (rng.nextGaussian() * 60)));
+    int y = Math.max(5, Math.min(w.height - 5, from.y + (int) (rng.nextGaussian() * 40)));
+    controller.mouse().moveTo(new Point(x, y), "slow");
   }
 
   /**

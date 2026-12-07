@@ -23,6 +23,12 @@ import org.bytedeco.opencv.opencv_core.Scalar;
  */
 public class HerbCleanerCheck extends BaseScript {
 
+  /** A one-off or diagnostic script: no breaks. */
+  @Override
+  protected boolean takesScheduledBreaks() {
+    return false;
+  }
+
   private static final Logger logger = LogManager.getLogger(HerbCleanerCheck.class);
   private static final String TPL = "/images/user/herbcleaner/";
   private static final ColourObj BANKER_RED =

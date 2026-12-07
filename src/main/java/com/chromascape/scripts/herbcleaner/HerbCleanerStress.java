@@ -22,6 +22,12 @@ import org.bytedeco.opencv.opencv_core.Scalar;
  */
 public class HerbCleanerStress extends BaseScript {
 
+  /** A one-off or diagnostic script: no breaks. */
+  @Override
+  protected boolean takesScheduledBreaks() {
+    return false;
+  }
+
   private static final Logger logger = LogManager.getLogger(HerbCleanerStress.class);
   private static final String TPL = "/images/user/herbcleaner/";
   private static final String[] TEMPLATES = {

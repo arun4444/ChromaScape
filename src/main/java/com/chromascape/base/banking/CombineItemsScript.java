@@ -259,7 +259,6 @@ public abstract class CombineItemsScript extends BankStandingScript {
       logger.info("An item is already selected ('{}')", hover);
     } else if (hoverIsPrimary(hover)) {
       controller().mouse().leftClick();
-      lastInput = Instant.now();
     } else {
       logger.warn("Hover text '{}' is not {}; not clicking", hover, primaryName);
       saveHoverZone("primary");
@@ -282,7 +281,6 @@ public abstract class CombineItemsScript extends BankStandingScript {
       return false;
     }
     controller().mouse().leftClick();
-    lastInput = Instant.now();
     return true;
   }
 
@@ -381,7 +379,6 @@ public abstract class CombineItemsScript extends BankStandingScript {
         return false;
       }
       controller().mouse().leftClick();
-      lastInput = Instant.now();
       if (waitFor(() -> slotsOf(kind).size() > before, 3000)) {
         waitRandomMillis(150, 300); // let the whole stack land before counting
         int got = slotsOf(kind).size() - before;

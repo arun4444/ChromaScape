@@ -1,6 +1,7 @@
 package com.chromascape.utils.core.input.keyboard;
 
 import com.chromascape.base.BaseScript;
+import com.chromascape.utils.core.input.InputClock;
 import com.chromascape.utils.core.input.remoteinput.RemoteInput;
 import com.chromascape.utils.core.state.BotState;
 import com.chromascape.utils.core.state.StateManager;
@@ -36,6 +37,7 @@ public class VirtualKeyboardUtils {
     BaseScript.checkInterrupted();
     StateManager.setState(BotState.ACTING);
     StatisticsManager.incrementInputs();
+    InputClock.mark();
   }
 
   /**

@@ -17,6 +17,12 @@ import org.apache.logging.log4j.Logger;
  */
 public class Screenshotter extends BaseScript {
 
+  /** A one-off or diagnostic script: no breaks. */
+  @Override
+  protected boolean takesScheduledBreaks() {
+    return false;
+  }
+
   /**
    * The logger is specially initialised to be used in this program. This is exactly how you should
    * access it in a user script.

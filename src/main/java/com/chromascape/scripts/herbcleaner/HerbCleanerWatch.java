@@ -20,6 +20,12 @@ import org.apache.logging.log4j.Logger;
  */
 public class HerbCleanerWatch extends BaseScript {
 
+  /** A one-off or diagnostic script: no breaks. */
+  @Override
+  protected boolean takesScheduledBreaks() {
+    return false;
+  }
+
   private static final Logger logger = LogManager.getLogger(HerbCleanerWatch.class);
   private static final String GRIMY = "/images/user/herbcleaner/grimy_cadantine.png";
 

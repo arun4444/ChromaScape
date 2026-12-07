@@ -13,7 +13,6 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Random;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.bytedeco.opencv.opencv_core.Scalar;
@@ -74,9 +73,6 @@ public class DemoAgilityScript extends BaseScript {
   private static final ColourObj MARK_COLOUR =
       new ColourObj("red", new Scalar(0, 254, 254, 0), new Scalar(1, 255, 255, 0));
 
-  // Random used in randomising break times between obstacles
-  private final Random random = new Random();
-
   /**
    * The main execution loop of the script.
    *
@@ -86,7 +82,7 @@ public class DemoAgilityScript extends BaseScript {
    *   <li>Check for the next obstacle highlight and mark of grace as a fallback
    *   <li>If present, click it and wait for xp or pickup
    *   <li>If neither is present, verify state and potentially walk to reset
-   *   <li>1% chance of taking a break after each obstacle click
+   *   <li>Breaks come between cycles, at irregular intervals (see {@code BaseScript})
    * </ul>
    */
   @Override
@@ -122,11 +118,7 @@ public class DemoAgilityScript extends BaseScript {
     // And to prevent overloading moving object logic
     waitRandomMillis(650, 800);
 
-    // 1% chance to take a break between 2 and 5 minutes after clicking an obstacle
-    if (random.nextInt(100) < 1) {
-      logger.info("Taking a break...");
-      waitRandomMillis(120000, 300000);
-    }
+    // Breaks are taken between cycles by BaseScript's human pacing
   }
 
   /**

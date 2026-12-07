@@ -2,7 +2,6 @@ package com.chromascape.base.banking;
 
 import com.chromascape.base.BaseScript;
 import com.chromascape.utils.actions.HoverPhrase;
-import com.chromascape.utils.actions.HumanTarget;
 import com.chromascape.utils.actions.MouseOver;
 import com.chromascape.utils.core.screen.colour.ColourObj;
 import com.chromascape.utils.core.screen.topology.ChromaObj;
@@ -16,7 +15,6 @@ import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -111,13 +109,6 @@ public abstract class BankStandingScript extends BaseScript {
 
   protected static final Duration SESSION_MAX = Duration.ofHours(4);
 
-  protected static final long BREAK_MIN_MS = 60_000;
-
-  protected static final long BREAK_MAX_MS = 240_000;
-
-  /** Keep the gap without input under the game's 5 minute idle logout. */
-  protected static final long MAX_IDLE_MS = 270_000;
-
   protected static final int MAX_ATTEMPTS = 3;
 
   /** How long to wait for a freshly started client to draw its first frame. */
@@ -135,15 +126,9 @@ public abstract class BankStandingScript extends BaseScript {
   /** Points on a banker hovered in one bank attempt before trying it afresh. */
   protected static final int BANKER_HOVERS = 3;
 
-  protected final Random rng = new Random(new SecureRandom().nextLong());
-
-  protected final HumanTarget target = new HumanTarget();
-
   protected Instant sessionStart;
 
   protected Instant sessionEnd;
-
-  protected Instant lastInput = Instant.now();
 
   protected Point lastBanker;
 
@@ -312,7 +297,6 @@ public abstract class BankStandingScript extends BaseScript {
       }
       if (hover.contains("bank")) {
         controller().mouse().leftClick();
-        lastInput = Instant.now();
         return true;
       }
       logger.warn("Hover text '{}' is not a banker (try {}); not clicking", hover, tries);
@@ -472,8 +456,9 @@ public abstract class BankStandingScript extends BaseScript {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Waits 1-4 minutes, skewed towards the shorter end and drifting longer as the session goes on,
-   * while the cursor sometimes leaves the game as if the player switched to other work.
+   * The idle after an inventory is done, from the session's {@link
+   * com.chromascape.utils.actions.HumanPacing}: a few seconds in a focused spell, minutes in a
+   * distracted one, and now and then a long absence. See {@link #takeBreak}.
    */
   protected void afkBreak() {
     // Never go AFK with the bank open
@@ -481,57 +466,13 @@ public abstract class BankStandingScript extends BaseScript {
       logger.warn("Bank still open before AFK break; closing it");
       closeBank();
     }
-    double u = Math.pow(rng.nextDouble(), 1.4); // skew towards shorter breaks
-    double fatigue = 1 + 0.15 * sessionProgress();
-    long planned = (long) ((BREAK_MIN_MS + u * (BREAK_MAX_MS - BREAK_MIN_MS)) * fatigue);
-    long sinceInput = Duration.between(lastInput, Instant.now()).toMillis();
-    long allowed = Math.max(5_000, MAX_IDLE_MS - sinceInput);
-    long breakMs = Math.min(Math.min(planned, BREAK_MAX_MS), allowed);
-    logger.info("AFK break for {}s", breakMs / 1000);
-
-    long start = System.currentTimeMillis();
-    // Leave the cursor where it is for a moment before wandering off
-    waitRandomMillis(1500, 6000);
-
-    double r = rng.nextDouble();
-    if (r < 0.55) {
-      moveOffWindow();
-    } else if (r < 0.85) {
-      driftWithinGame();
-    }
-
-    long remaining = breakMs - (System.currentTimeMillis() - start);
-    if (remaining > 0) {
-      waitMillis(remaining);
-    }
+    takeBreak(pacing.idleAfterTask());
   }
 
-  /** Moves the cursor just outside the client, as when switching to another window. */
-  protected void moveOffWindow() {
-    Rectangle w = ScreenManager.getWindowBounds();
-    Point p =
-        switch (rng.nextInt(3)) {
-          case 0 -> new Point(w.width + 15 + rng.nextInt(120), rng.nextInt(w.height));
-          case 1 -> new Point(rng.nextInt(w.width), w.height + 15 + rng.nextInt(80));
-          default -> new Point(rng.nextInt(w.width), -15 - rng.nextInt(60));
-        };
-    Point from = controller().mouse().getCurrentPosition();
-    controller().mouse().moveTo(p, target.speedFor(from, p));
-    // Switching to another window takes focus away from the client shortly after
-    waitRandomMillis(200, 900);
-    controller().mouse().releaseFocus();
-  }
-
-  /** Small idle drift inside the game view, like a hand resting on the mouse. */
-  protected void driftWithinGame() {
-    Point from = controller().mouse().getCurrentPosition();
-    if (from == null) {
-      return;
-    }
-    Rectangle w = ScreenManager.getWindowBounds();
-    int x = clamp(from.x + (int) (rng.nextGaussian() * 60), 5, w.width - 5);
-    int y = clamp(from.y + (int) (rng.nextGaussian() * 40), 5, w.height - 5);
-    controller().mouse().moveTo(new Point(x, y), "slow");
+  /** Banking scripts pace their breaks themselves, between inventories (see {@link #afkBreak}). */
+  @Override
+  protected void betweenCycles() {
+    // no scheduled breaks on top of the idle after each inventory
   }
 
   /** Moves the cursor to a random spot in the game view, away from the inventory. */
@@ -624,34 +565,6 @@ public abstract class BankStandingScript extends BaseScript {
   // ---------------------------------------------------------------------------------------------
   // Input helpers
   // ---------------------------------------------------------------------------------------------
-
-  /** Moves to a human-chosen point in {@code rect} and left-clicks it. */
-  protected void click(String key, Rectangle rect) {
-    Point from = controller().mouse().getCurrentPosition();
-    Point p = target.pick(key, rect, from);
-    controller().mouse().moveTo(p, target.speedFor(from, p));
-    waitRandomMillis(40, 160); // settle before pressing
-    controller().mouse().leftClick();
-    lastInput = Instant.now();
-  }
-
-  /** Presses and releases a key, with a human-length hold. */
-  protected void pressKey(int keyCode) {
-    controller().keyboard().sendKeyDown(keyCode);
-    waitRandomMillis(60, 130);
-    controller().keyboard().sendKeyRelease(keyCode);
-    lastInput = Instant.now();
-  }
-
-  /** A human reaction delay between steps: usually 0.3-1.2s, occasionally a longer hesitation. */
-  protected void reactionPause() {
-    if (rng.nextDouble() < 0.08) {
-      waitRandomMillis(1200, 3000);
-      return;
-    }
-    double ms = 480 * Math.exp(rng.nextGaussian() * 0.35);
-    waitMillis(Math.round(Math.max(250, Math.min(1400, ms))));
-  }
 
   /**
    * Polls a condition until it holds or the timeout passes.
@@ -963,7 +876,6 @@ public abstract class BankStandingScript extends BaseScript {
     Point from = controller().mouse().getCurrentPosition();
     Point p = target.pick(key, rect, from);
     controller().mouse().moveTo(p, target.speedFor(from, p));
-    lastInput = Instant.now();
     waitRandomMillis(150, 350);
     BufferedImage image = HoverPhrase.capture(this);
     return new Hover(MouseOver.getText(image), image);
@@ -1009,7 +921,6 @@ public abstract class BankStandingScript extends BaseScript {
       return false;
     }
     controller().mouse().leftClick();
-    lastInput = Instant.now();
     return true;
   }
 
