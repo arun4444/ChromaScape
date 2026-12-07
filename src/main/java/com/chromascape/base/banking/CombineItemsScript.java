@@ -199,7 +199,15 @@ public abstract class CombineItemsScript extends BankStandingScript {
     if (bankIsOpen()) {
       closeBank();
     }
-    int startPrimaries = slotsOf(Item.PRIMARY).size();
+    Item[] start = scan();
+    int startPrimaries = slotsOf(Item.PRIMARY, start).size();
+    if (ranShortOf != null
+        && startPrimaries == BATCH
+        && slotsOf(Item.SECONDARY, start).size() == BATCH) {
+      // The short withdrawal was a miscount: a full batch of both is here
+      logger.info("Both supplies are all here after all; not stopping at the next bank");
+      ranShortOf = null;
+    }
     boolean started = false;
     for (int attempt = 1; attempt <= MAX_ATTEMPTS + 1; attempt++) {
       if (suppliesUsedUp()) {
@@ -381,7 +389,7 @@ public abstract class CombineItemsScript extends BankStandingScript {
       controller().mouse().leftClick();
       if (waitFor(() -> slotsOf(kind).size() > before, 3000)) {
         waitRandomMillis(150, 300); // let the whole stack land before counting
-        int got = slotsOf(kind).size() - before;
+        int got = countWithdrawn(kind, before);
         if (got > BATCH) {
           fail("withdrew " + got + " " + name + "; set the bank's withdraw quantity to X = 14");
         }
@@ -404,6 +412,32 @@ public abstract class CombineItemsScript extends BankStandingScript {
     }
     fail("could not withdraw " + name);
     return false;
+  }
+
+  /**
+   * Counts how many of an item a withdrawal brought. A single scan can miss a slot (a tooltip over
+   * the inventory, or a frame caught mid-draw), which would look like the bank running out, so a
+   * short count is checked again, with the cursor moved off the bank, before it is believed.
+   *
+   * @param kind the item withdrawn
+   * @param before how many were in the inventory before the withdrawal
+   * @return the most seen in any scan, less {@code before}
+   */
+  protected int countWithdrawn(Item kind, int before) {
+    int got = slotsOf(kind).size() - before;
+    for (int recount = 1; got < BATCH && recount <= 3; recount++) {
+      if (recount == 2 && cursorOverBankItems()) {
+        moveCursorOffBankItems();
+      } else {
+        waitRandomMillis(250, 600);
+      }
+      int again = slotsOf(kind).size() - before;
+      if (again != got) {
+        logger.info("Recounted {}: {} (first count {})", kind, again, got);
+      }
+      got = Math.max(got, again);
+    }
+    return got;
   }
 
   /**
