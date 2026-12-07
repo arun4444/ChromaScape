@@ -237,74 +237,161 @@ public abstract class BankStandingScript extends BaseScript {
     fail("could not open the bank");
   }
 
-  /** Hovers a banker and clicks only if the hover text confirms it. */
+  /**
+   * Hovers a banker and clicks only if the hover text confirms it. Bankers are tried nearest the
+   * last one used first; if one cannot be aimed at or does not confirm, the next is tried.
+   */
   protected boolean clickBanker() {
     BufferedImage view = controller().zones().getGameView();
     List<ChromaObj> objs = ColourContours.getChromaObjsInColour(view, BANKER_RED);
     try {
-      ChromaObj banker = null;
-      double best = Double.MAX_VALUE;
       Rectangle bounds = ScreenManager.getWindowBounds();
       Point anchor =
           lastBanker != null
               ? lastBanker
               : new Point((int) bounds.getCenterX(), (int) bounds.getCenterY());
+      List<ChromaObj> bankers = new ArrayList<>();
       for (ChromaObj obj : objs) {
         Rectangle b = obj.boundingBox();
         // Ignore specks and thin fragments; a banker outline is tall
-        if (b.height < 40 || b.width < 20) {
-          continue;
-        }
-        double d = anchor.distance(b.getCenterX(), b.getCenterY());
-        if (d < best) {
-          best = d;
-          banker = obj;
+        if (b.height >= 40 && b.width >= 20) {
+          bankers.add(obj);
         }
       }
-      if (banker == null) {
+      if (bankers.isEmpty()) {
         logger.warn("No red-outlined banker found");
+        saveFrame("banker_not_found");
         return false;
       }
+      bankers.sort(
+          java.util.Comparator.comparingDouble(
+              o -> anchor.distance(o.boundingBox().getCenterX(), o.boundingBox().getCenterY())));
 
-      ChromaObj chosen = banker;
-      Rectangle box = chosen.boundingBox();
-      lastBanker = new Point((int) box.getCenterX(), (int) box.getCenterY());
-      // The outline is filled in, so its edge and the gaps between limbs are floor; aim well
-      // inside it, where the banker's body is
-      double margin = Math.max(6, Math.min(box.width, box.height) * 0.2);
-      for (int tries = 1; tries <= BANKER_HOVERS; tries++) {
-        Point from = controller().mouse().getCurrentPosition();
-        Point p =
-            target.pick(
-                "banker",
-                box,
-                from,
-                pt -> ColourContours.depthInContour(pt, chosen.contour()) >= margin);
-        if (p == null) {
-          logger.warn("No point well inside the banker's outline ({}x{})", box.width, box.height);
-          return false;
+      for (ChromaObj banker : bankers) {
+        BankerCore core = BankerCore.of(banker);
+        Rectangle box = banker.boundingBox();
+        if (core == null) {
+          logger.warn(
+              "Banker outline at {}x{} ({}x{}) has no inside to aim at",
+              box.x,
+              box.y,
+              box.width,
+              box.height);
+          continue;
         }
-        controller().mouse().moveTo(p, target.speedFor(from, p));
-        // Glance at the hover text before committing, like a person would; the first capture
-        // after a move can still show what was under the cursor before
-        String hover = "";
-        for (int read = 0; read < HOVER_READS && !hover.contains("bank"); read++) {
-          waitRandomMillis(120, 300);
-          hover = MouseOver.getText(this).toLowerCase(Locale.ROOT);
-        }
-        if (hover.contains("bank")) {
-          controller().mouse().leftClick();
-          lastInput = Instant.now();
+        if (hoverAndClickBanker(core)) {
+          lastBanker = new Point((int) box.getCenterX(), (int) box.getCenterY());
           return true;
         }
-        logger.warn("Hover text '{}' is not a banker (try {}); not clicking", hover, tries);
-        saveFrame("banker_hover");
       }
+      // Nothing confirmed: forget the last banker so the next attempt starts afresh
+      lastBanker = null;
       return false;
     } finally {
       for (ChromaObj obj : objs) {
         obj.release();
       }
+    }
+  }
+
+  /** Hovers points in one banker's core, clicking once the hover text names a banker. */
+  private boolean hoverAndClickBanker(BankerCore core) {
+    for (int tries = 1; tries <= BANKER_HOVERS; tries++) {
+      Point from = controller().mouse().getCurrentPosition();
+      Point p = target.pick("banker", core.box, from, core::contains);
+      if (p == null) {
+        p = core.randomPoint(rng);
+      }
+      controller().mouse().moveTo(p, target.speedFor(from, p));
+      // Glance at the hover text before committing, like a person would; the first capture
+      // after a move can still show what was under the cursor before
+      String hover = "";
+      for (int read = 0; read < HOVER_READS && !hover.contains("bank"); read++) {
+        waitRandomMillis(120, 300);
+        hover = MouseOver.getText(this).toLowerCase(Locale.ROOT);
+      }
+      if (hover.contains("bank")) {
+        controller().mouse().leftClick();
+        lastInput = Instant.now();
+        return true;
+      }
+      logger.warn("Hover text '{}' is not a banker (try {}); not clicking", hover, tries);
+      saveFrame("banker_hover");
+    }
+    return false;
+  }
+
+  /**
+   * The part of a banker's filled outline worth aiming at. The outline's edge and the gaps between
+   * limbs are floor, so points must lie some way inside it. How far depends on how thick the
+   * outline really is: a banker seen at an angle is a thin slanted shape whose bounding box
+   * overstates its thickness, so the margin is a share of the deepest point's depth, not of the
+   * box.
+   */
+  static final class BankerCore {
+    /** Ideal margin as a share of the bounding box's smaller side. */
+    private static final double BOX_SHARE = 0.2;
+
+    /** Never demand more than this share of the outline's actual depth. */
+    private static final double DEPTH_SHARE = 0.5;
+
+    private static final double MIN_MARGIN = 2;
+
+    final Rectangle box;
+    private final double[] depth;
+    private final double margin;
+    private final List<Point> points;
+
+    private BankerCore(Rectangle box, double[] depth, double margin, List<Point> points) {
+      this.box = box;
+      this.depth = depth;
+      this.margin = margin;
+      this.points = points;
+    }
+
+    /**
+     * Measures an outline's interior.
+     *
+     * @return its core, or {@code null} if no point lies inside it
+     */
+    static BankerCore of(ChromaObj obj) {
+      Rectangle box = obj.boundingBox();
+      double[] depth = new double[box.width * box.height];
+      double deepest = 0;
+      for (int y = 0; y < box.height; y++) {
+        for (int x = 0; x < box.width; x++) {
+          double d = ColourContours.depthInContour(new Point(box.x + x, box.y + y), obj.contour());
+          depth[y * box.width + x] = d;
+          deepest = Math.max(deepest, d);
+        }
+      }
+      if (deepest <= 0) {
+        return null;
+      }
+      double margin = Math.min(Math.min(box.width, box.height) * BOX_SHARE, deepest * DEPTH_SHARE);
+      margin = Math.min(Math.max(margin, MIN_MARGIN), deepest);
+      List<Point> points = new ArrayList<>();
+      for (int i = 0; i < depth.length; i++) {
+        if (depth[i] >= margin) {
+          points.add(new Point(box.x + i % box.width, box.y + i / box.width));
+        }
+      }
+      return new BankerCore(box, depth, margin, points);
+    }
+
+    boolean contains(Point p) {
+      int x = p.x - box.x;
+      int y = p.y - box.y;
+      return x >= 0
+          && y >= 0
+          && x < box.width
+          && y < box.height
+          && depth[y * box.width + x] >= margin;
+    }
+
+    /** Any core point, for when the habitual spot near the box's centre falls outside it. */
+    Point randomPoint(Random random) {
+      return new Point(points.get(random.nextInt(points.size())));
     }
   }
 
