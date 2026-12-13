@@ -25,6 +25,9 @@ import javax.imageio.ImageIO;
  * The phrase matches if nearly all of those hold. Letters may sit one pixel closer or further apart
  * than the font's widths suggest, which the search allows for.
  *
+ * <p>Spaces are checked too: the gap between two words must hold no text, since letters matched on
+ * either side of a space say nothing about whether another letter sits inside it.
+ *
  * <p>On saved captures, true phrases score 1.0 even over players and light floors, where reading
  * the text failed; wrong phrases score under 0.9 even when they share most of their letters.
  */
@@ -40,11 +43,29 @@ public final class HoverPhrase {
    */
   public static final double LETTER_THRESHOLD = 0.8;
 
+  /**
+   * The score a phrase read by the OCR must reach to be trusted. On saved captures true phrases
+   * score 1.0, even over players and light floors; a misread name came within 0.99 by luck of the
+   * shapes, so only a near-perfect match counts.
+   */
+  public static final double CONFIDENT_THRESHOLD = 0.99;
+
+  /** The share every letter of a phrase read by the OCR must reach; true phrases' reach 1.0. */
+  public static final double CONFIDENT_LETTER_THRESHOLD = 0.95;
+
   /** A shadow pixel has no channel brighter than this; blending lifts it a little off black. */
   private static final int SHADOW_MAX = 50;
 
   /** A letter pixel has at least one channel this bright; text colours are never dull. */
   private static final int TEXT_MIN = 120;
+
+  /**
+   * The most text pixels a space may hold. A space is blank, so text inside it means a letter is
+   * there that the phrase lacks: without this, a misread "Dwrf weed" matched "Dwarf weed" as "Dw r
+   * f weed", two spaces standing in for the "a". A pixel or two allows for a stray bright speck in
+   * the background next to a dark one.
+   */
+  private static final int SPACE_TEXT_MAX = 2;
 
   /** How far a letter may sit from where the previous letter's width puts it. */
   private static final int JITTER = 1;
@@ -71,6 +92,15 @@ public final class HoverPhrase {
      */
     public boolean shown() {
       return score >= THRESHOLD && worstLetter >= LETTER_THRESHOLD;
+    }
+
+    /**
+     * Whether the phrase is shown with a clear margin: the score reaches {@link
+     * #CONFIDENT_THRESHOLD} and every letter reaches {@link #CONFIDENT_LETTER_THRESHOLD}. For
+     * accepting a phrase that came from the OCR, which a near-miss should not get through.
+     */
+    public boolean confident() {
+      return score >= CONFIDENT_THRESHOLD && worstLetter >= CONFIDENT_LETTER_THRESHOLD;
     }
   }
 
@@ -175,7 +205,11 @@ public final class HoverPhrase {
           for (int gap = 0; gap <= (optionalSpaces ? 1 : 0); gap++) {
             for (int d = -JITTER; d <= JITTER; d++) {
               int q = p - advance - gap * spaceWidth - d;
-              if (q >= 0 && q < positions && dp[q] > best) {
+              if (q >= 0
+                  && q < positions
+                  && dp[q] > best
+                  && (gap == 0
+                      || spaceIsBlank(glyphs[i - 1], q, glyphs[i], p, level, row, top, bottom))) {
                 best = dp[q];
                 bestP = q;
                 bestS = gap == 1;
@@ -208,18 +242,61 @@ public final class HoverPhrase {
     // Walk back from the last letter to find the first letter, where spaces fell and how well each
     // letter matched on its own
     StringBuilder text = new StringBuilder();
-    double worst = letterScore(glyphs[n - 1], level, bestEnd - shift, bestRow);
+    int[] at = new int[n];
     int p = bestEnd;
+    at[n - 1] = p;
     for (int i = n - 1; i > 0; i--) {
       text.insert(0, phrase.charAt(i));
       if (bestSpace[i][p]) {
         text.insert(0, ' ');
       }
       p = bestFrom[i][p];
-      worst = Math.min(worst, letterScore(glyphs[i - 1], level, p - shift, bestRow));
+      at[i - 1] = p;
     }
     text.insert(0, phrase.charAt(0));
+    double worst = 1;
+    for (int i = 0; i < n; i++) {
+      worst = Math.min(worst, letterScore(glyphs[i], level, at[i] - shift, bestRow));
+      // A space written in the phrase: it scores 0 as a letter if text fills it
+      if (phrase.charAt(i) == ' '
+          && i > 0
+          && i < n - 1
+          && !spaceIsBlank(
+              glyphs[i - 1], at[i - 1], glyphs[i + 1], at[i + 1], level, bestRow, top, bottom)) {
+        worst = 0;
+      }
+    }
     return new Match((double) bestGood / checks, p - shift, text.toString(), worst);
+  }
+
+  /**
+   * Whether the gap between two letters holds no text: from past the left letter's shadow to just
+   * before the right letter's ink, over the phrase's rows. A text pixel is bright with a near-black
+   * pixel below and to its right, its shadow; a bright background rarely has one. Letters with no
+   * ink (e.g. a second space) give nothing to measure from, so their gap counts as blank.
+   *
+   * @param left the letter before the gap, with its corner at position {@code leftP}
+   * @param right the letter after the gap, with its corner at position {@code rightP}
+   */
+  private static boolean spaceIsBlank(
+      Glyph left, int leftP, Glyph right, int rightP, int[][] level, int row, int top, int bottom) {
+    if (left.checks() == 0 || right.checks() == 0) {
+      return true;
+    }
+    int height = level.length;
+    int width = level[0].length;
+    // Positions are one column right of the capture (see search's shift)
+    int from = Math.max(0, leftP - 1 + left.inkRight() + 2);
+    int to = Math.min(width - 1, rightP - 1 + right.inkLeft() - 1);
+    int text = 0;
+    for (int y = Math.max(0, row + top); y < Math.min(height - 1, row + bottom); y++) {
+      for (int x = from; x < to; x++) {
+        if (level[y][x] >= TEXT_MIN && level[y + 1][x + 1] <= SHADOW_MAX) {
+          text++;
+        }
+      }
+    }
+    return text <= SPACE_TEXT_MAX;
   }
 
   /**
@@ -305,9 +382,13 @@ public final class HoverPhrase {
     }
     int top = Integer.MAX_VALUE;
     int bottom = Integer.MIN_VALUE;
+    int left = Integer.MAX_VALUE;
+    int right = Integer.MIN_VALUE;
     for (int[] px : inkPixels) {
       top = Math.min(top, px[1]);
       bottom = Math.max(bottom, px[1] + 1);
+      left = Math.min(left, px[0]);
+      right = Math.max(right, px[0]);
     }
     return new Glyph(
         w,
@@ -316,12 +397,25 @@ public final class HoverPhrase {
         shadowPixels.stream().mapToInt(p -> p[0]).toArray(),
         shadowPixels.stream().mapToInt(p -> p[1]).toArray(),
         top,
-        bottom);
+        bottom,
+        left,
+        right);
   }
 
-  /** A letter of the hover font: its width and the pixels to check, relative to its corner. */
+  /**
+   * A letter of the hover font: its width and the pixels to check, relative to its corner, and the
+   * rows and columns its ink spans ({@code bottom} exclusive, {@code inkRight} inclusive).
+   */
   private record Glyph(
-      int width, int[] inkX, int[] inkY, int[] shadowX, int[] shadowY, int top, int bottom) {
+      int width,
+      int[] inkX,
+      int[] inkY,
+      int[] shadowX,
+      int[] shadowY,
+      int top,
+      int bottom,
+      int inkLeft,
+      int inkRight) {
 
     int checks() {
       return inkX.length + shadowX.length;

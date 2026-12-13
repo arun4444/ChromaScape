@@ -927,7 +927,8 @@ public abstract class BankStandingScript extends BaseScript {
   /**
    * Confirms an item name read by the OCR against the screen, and puts back the spaces the OCR
    * drops: "Dwarfweed" becomes "Dwarf weed". Later checks match whole phrases, so a misread name
-   * would make every one of them fail; better to stop at the start.
+   * would make every one of them fail; better to stop at the start. The match must be {@linkplain
+   * HoverPhrase.Match#confident() confident}, not merely shown: a misread name can come close.
    *
    * @param hover the hover text over the item, e.g. "Use (item) / ..."
    * @param verb the action before the name, e.g. "Use" or "Clean"
@@ -941,7 +942,7 @@ public abstract class BankStandingScript extends BaseScript {
     try {
       HoverPhrase.Match m = HoverPhrase.findIgnoringSpaces(hover.image(), verb + ocrName);
       String prefix = "^" + java.util.regex.Pattern.quote(verb) + " ?";
-      return m.shown() ? m.text().replaceFirst(prefix, "") : null;
+      return m.confident() ? m.text().replaceFirst(prefix, "") : null;
     } catch (IllegalArgumentException e) {
       return null; // a character the hover font lacks: a misread
     }
@@ -1013,13 +1014,15 @@ public abstract class BankStandingScript extends BaseScript {
 
   /**
    * Hovers random slots among {@code slots} until the OCR reads an item name that the screen
-   * confirms (see {@link #confirmName}). The OCR garbles some reads over busy backgrounds, so a few
-   * slots are tried.
+   * confirms (see {@link #confirmName}), then checks that name on a second slot. The OCR garbles
+   * some reads over busy backgrounds, so a few slots are tried; the second check catches a misread
+   * name that happened to match the first capture well, which would otherwise be used all session.
    *
    * @param slots the slot indices to try
    * @param verb the action before the name, e.g. "Use"
    * @param ocrName extracts the name from the OCR's reading, e.g. {@link HoverText#itemName}
-   * @return the last slot tried, with the confirmed name or {@code null}
+   * @return the slot the name was first read from, with the name; or the last slot tried, with
+   *     {@code null}
    */
   protected NamedItem readItemName(
       List<Integer> slots, String verb, java.util.function.Function<String, String> ocrName) {
@@ -1028,13 +1031,39 @@ public abstract class BankStandingScript extends BaseScript {
     for (int read = 0; read < START_READS; read++) {
       int slot = slots.get(rng.nextInt(slots.size()));
       Hover hover = hoverSlot(rects.get(slot));
-      last = new NamedItem(slot, hover, confirmName(hover, verb, ocrName.apply(hover.text())));
-      if (last.name() != null) {
-        return last;
+      String name = confirmName(hover, verb, ocrName.apply(hover.text()));
+      last = new NamedItem(slot, hover, null);
+      if (name != null) {
+        reactionPause();
+        if (nameShownElsewhere(slots, slot, verb + " " + name, rects)) {
+          return new NamedItem(slot, hover, name);
+        }
+        logger.warn("Read '{}' but another slot did not confirm it; reading again", name);
       }
       reactionPause();
     }
     return last;
+  }
+
+  /**
+   * Whether hovering another slot among {@code slots} (or the same one, if it is the only one)
+   * confidently shows {@code phrase}. Looks a few times, since after a short move the first capture
+   * can still show the previous slot's text.
+   */
+  private boolean nameShownElsewhere(
+      List<Integer> slots, int first, String phrase, List<Rectangle> rects) {
+    List<Integer> others = slots.stream().filter(s -> s != first).toList();
+    int slot = others.isEmpty() ? first : others.get(rng.nextInt(others.size()));
+    Hover hover = hoverSlot(rects.get(slot));
+    for (int read = 1; read < HOVER_READS; read++) {
+      if (HoverPhrase.find(hover.image(), phrase).confident()) {
+        return true;
+      }
+      waitRandomMillis(150, 250);
+      BufferedImage image = HoverPhrase.capture(this);
+      hover = new Hover(MouseOver.getText(image), image);
+    }
+    return HoverPhrase.find(hover.image(), phrase).confident();
   }
 
   /**

@@ -105,6 +105,37 @@ class HoverPhraseTest {
   }
 
   @Test
+  void rejectsSpacesStandingInForAMissingLetter() throws IOException {
+    // The OCR once read "Dwarf weed" as "Dwrfweed"; two spaces fitted where the "a" is, the name
+    // scored 0.99 as "Dw r f weed" and was used for a whole session until a click fell short
+    for (String capture :
+        new String[] {"hover_dwarf_weed_options.png", "hover_dwarf_weed_misread_name.png"}) {
+      // Before, both passed on the overall score and failed only on a letter scoring 0.7 to 0.8,
+      // close enough to the limit to pass on another capture; now the filled spaces sink them
+      BufferedImage img = load(capture);
+      HoverPhrase.Match misread = HoverPhrase.findIgnoringSpaces(img, "UseDwrfweed");
+      assertTrue(
+          misread.score() < HoverPhrase.THRESHOLD,
+          capture + ": matched as '" + misread.text() + "', scoring " + misread.score());
+      HoverPhrase.Match spaced = HoverPhrase.find(img, "Use Dw r f weed");
+      assertEquals(0, spaced.worstLetter(), capture + ": the filled space should score 0");
+      assertShown(capture, "Use Dwarf weed");
+    }
+  }
+
+  @Test
+  void trueNamesMatchConfidently() throws IOException {
+    assertTrue(
+        HoverPhrase.findIgnoringSpaces(load("hover_dwarf_weed_options.png"), "UseDwarfweed")
+            .confident());
+    assertTrue(
+        HoverPhrase.findIgnoringSpaces(
+                load("hover_cadantine_light_floor.png"), "UseCadantinepotion(unf)")
+            .confident());
+    assertTrue(HoverPhrase.find(load("hover_cadantine_over_arm.png"), "Use Cadantine").confident());
+  }
+
+  @Test
   void rejectsLettersTheFontLacks() {
     assertThrows(
         IllegalArgumentException.class,
