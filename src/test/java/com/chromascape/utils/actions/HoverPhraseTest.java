@@ -137,6 +137,19 @@ class HoverPhraseTest {
   }
 
   @Test
+  void ignoresTheBankTitleOnTheBaseline() throws IOException {
+    // The title's top row lies on the hover text's baseline. Here the hover text fell 2 px further
+    // left than in hover_withdraw_over_bank_title.png, so that row showed in the space before
+    // "potion" instead of under the "d", and the finished potion script logged out on its second
+    // bank trip
+    String capture = "hover_withdraw_over_bank_title_2.png";
+    assertShown(capture, "Dwarf weed potion (unf)");
+    assertShown(capture, "Withdraw-14 Dwarf weed potion (unf) / 9 more options");
+    assertTrue(HoverPhrase.find(load(capture), "Dwarf weed potion (unf)").confident());
+    assertNotShown(capture, "Lantadyme potion (unf)");
+  }
+
+  @Test
   void trueNamesMatchConfidently() throws IOException {
     assertTrue(
         HoverPhrase.findIgnoringSpaces(load("hover_dwarf_weed_options.png"), "UseDwarfweed")

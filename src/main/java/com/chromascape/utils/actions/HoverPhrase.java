@@ -27,9 +27,9 @@ import javax.imageio.ImageIO;
  *
  * <p>Spaces are checked too: the gap between two words must hold no text, since letters matched on
  * either side of a space say nothing about whether another letter sits inside it. Only the rows of
- * a lowercase "x" are checked, where every letter has ink: whatever the game draws just below the
- * hover text, such as the bank's title, reaches into the rows of descenders and would otherwise
- * fill the space.
+ * a lowercase "x" above the baseline are checked, where every letter has ink: whatever the game
+ * draws just below the hover text, such as the bank's title, reaches up to the baseline and would
+ * otherwise fill the space.
  *
  * <p>On saved captures, true phrases score 1.0 even over players and light floors, where reading
  * the text failed; wrong phrases score under 0.9 even when they share most of their letters.
@@ -211,8 +211,7 @@ public final class HoverPhrase {
               if (q >= 0
                   && q < positions
                   && dp[q] > best
-                  && (gap == 0
-                      || spaceIsBlank(glyphs[i - 1], q, glyphs[i], p, level, row))) {
+                  && (gap == 0 || spaceIsBlank(glyphs[i - 1], q, glyphs[i], p, level, row))) {
                 best = dp[q];
                 bestP = q;
                 bestS = gap == 1;
@@ -273,12 +272,15 @@ public final class HoverPhrase {
 
   /**
    * Whether the gap between two letters holds no text: from past the left letter's shadow to just
-   * before the right letter's ink, over the rows of a lowercase "x". Every letter, digit and capital
-   * has ink there, so a missing letter shows; the rows of descenders below are left out, since text
-   * the game draws under the hover text, such as "The Bank of Gielinor" while banking, reaches into
-   * them with a shadow of its own and passed for a letter, failing every "weed potion". A text pixel is bright with a near-black
-   * pixel below and to its right, its shadow; a bright background rarely has one. Letters with no
-   * ink (e.g. a second space) give nothing to measure from, so their gap counts as blank.
+   * before the right letter's ink, over the rows of a lowercase "x" above its baseline. Every
+   * letter, digit and capital has ink there, so a missing letter shows; the baseline and the rows
+   * of descenders below are left out, since text the game draws under the hover text, such as "The
+   * Bank of Gielinor" while banking, reaches into them with a shadow of its own and passed for a
+   * letter, failing every "weed potion". The title's top row lies on the baseline; whether it
+   * showed in a space depended on where the hover text fell beside it. A text pixel is bright with
+   * a near-black pixel below and to its right, its shadow; a bright background rarely has one.
+   * Letters with no ink (e.g. a second space) give nothing to measure from, so their gap counts as
+   * blank.
    *
    * @param left the letter before the gap, with its corner at position {@code leftP}
    * @param right the letter after the gap, with its corner at position {@code rightP}
@@ -295,7 +297,9 @@ public final class HoverPhrase {
     int to = Math.min(width - 1, rightP - 1 + right.inkLeft() - 1);
     int text = 0;
     Glyph band = glyph('x');
-    for (int y = Math.max(0, row + band.top()); y < Math.min(height - 1, row + band.bottom()); y++) {
+    // Up to the baseline, not on it: the bank's title touches it
+    int bottom = row + band.bottom() - 1;
+    for (int y = Math.max(0, row + band.top()); y < Math.min(height - 1, bottom); y++) {
       for (int x = from; x < to; x++) {
         if (level[y][x] >= TEXT_MIN && level[y + 1][x + 1] <= SHADOW_MAX) {
           text++;
