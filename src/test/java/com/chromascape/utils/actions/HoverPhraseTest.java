@@ -124,6 +124,19 @@ class HoverPhraseTest {
   }
 
   @Test
+  void ignoresTextDrawnBelowTheHoverText() throws IOException {
+    // While banking, "The Bank of Gielinor" sits just below the hover text. Its letters, shadowed
+    // like hover text, reached into the descender rows of the space before "potion" and filled it,
+    // so the finished potion script found no potion to withdraw and logged out
+    String capture = "hover_withdraw_over_bank_title.png";
+    assertShown(capture, "Dwarf weed potion (unf)");
+    assertShown(capture, "Withdraw-14 Dwarf weed potion (unf) / 9 more options");
+    assertTrue(HoverPhrase.find(load(capture), "Dwarf weed potion (unf)").confident());
+    assertNotShown(capture, "Dwarf weed potion (unf) ->");
+    assertNotShown(capture, "Lantadyme potion (unf)");
+  }
+
+  @Test
   void trueNamesMatchConfidently() throws IOException {
     assertTrue(
         HoverPhrase.findIgnoringSpaces(load("hover_dwarf_weed_options.png"), "UseDwarfweed")
