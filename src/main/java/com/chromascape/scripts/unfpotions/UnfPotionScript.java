@@ -40,6 +40,33 @@ public class UnfPotionScript extends CombineItemsScript {
   /** The vial's name as the hover text shows it. */
   private static final String VIAL = "Vial of water";
 
+  /**
+   * Every herb, coral or flower that makes an unfinished potion with a vial of water, as its hover
+   * text names it: "Use Dwarf weed". Names from the OSRS Wiki's Herblore recipes
+   * (oldschool.runescape.wiki), downloaded 2026-12-13.
+   */
+  static final List<String> CLEAN_HERBS =
+      List.of(
+          "Guam leaf",
+          "Marrentill",
+          "Tarromin",
+          "Harralander",
+          "Ranarr weed",
+          "Toadflax",
+          "Irit leaf",
+          "Avantoe",
+          "Kwuarm",
+          "Elkhorn coral",
+          "Star flower",
+          "Huasca",
+          "Pillar coral",
+          "Snapdragon",
+          "Cadantine",
+          "Lantadyme",
+          "Dwarf weed",
+          "Torstol",
+          "Umbral coral");
+
   @Override
   protected File outputDir() {
     return LEARNED_DIR;
@@ -60,7 +87,7 @@ public class UnfPotionScript extends CombineItemsScript {
     secondaryName = "vials of water";
 
     // "Use Dwarf weed": a grimy herb offers "Clean" instead, so it never confirms
-    NamedItem herb = readItemName(range(0, BATCH), "Use", HoverText::itemName);
+    NamedItem herb = readItemName(range(0, BATCH), "Use", HoverText::itemName, CLEAN_HERBS);
     String lower = herb.name() == null ? "" : herb.name().toLowerCase(Locale.ROOT);
     if (herb.name() == null || lower.contains("vial") || lower.contains("(unf)")) {
       saveHoverZone("start_herb");

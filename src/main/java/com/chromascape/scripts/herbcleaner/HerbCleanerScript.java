@@ -93,7 +93,8 @@ public class HerbCleanerScript extends BankStandingScript {
   @Override
   protected void learnSupplies() {
     List<Rectangle> slots = controller().zones().getInventorySlots();
-    NamedItem herb = readItemName(range(0, slots.size()), "Clean", HerbCleanerScript::grimyName);
+    NamedItem herb =
+        readItemName(range(0, slots.size()), "Clean", HerbCleanerScript::grimyName, GRIMY_HERBS);
     if (herb.name() == null) {
       saveHoverZone("start_herb");
       stopAtStart("hovered item reads '" + herb.hover() + "', not a herb to clean");
@@ -114,6 +115,36 @@ public class HerbCleanerScript extends BankStandingScript {
     logger.info(
         "Cleaning '{}' ({} px picture learned from the inventory)", herbName, sprite.pixels());
   }
+
+  /**
+   * Every grimy herb, as its hover text names it: "Clean Grimy dwarf weed". Names from the OSRS
+   * Wiki's Herblore recipes (oldschool.runescape.wiki), downloaded 2026-12-13.
+   */
+  static final List<String> GRIMY_HERBS =
+      List.of(
+          "Grimy ardrigal",
+          "Grimy rogue's purse",
+          "Grimy sito foil",
+          "Grimy snake weed",
+          "Grimy volencia moss",
+          "Grimy golpar",
+          "Grimy buchu leaf",
+          "Grimy noxifer",
+          "Grimy avantoe",
+          "Grimy cadantine",
+          "Grimy dwarf weed",
+          "Grimy guam leaf",
+          "Grimy harralander",
+          "Grimy huasca",
+          "Grimy irit leaf",
+          "Grimy kwuarm",
+          "Grimy lantadyme",
+          "Grimy marrentill",
+          "Grimy ranarr weed",
+          "Grimy snapdragon",
+          "Grimy tarromin",
+          "Grimy toadflax",
+          "Grimy torstol");
 
   /**
    * The herb's name in the OCR's reading of "Clean Grimy dwarf weed / 1 more options", which drops

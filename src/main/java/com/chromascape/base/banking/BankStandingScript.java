@@ -1013,29 +1013,45 @@ public abstract class BankStandingScript extends BaseScript {
   protected record NamedItem(int slot, Hover hover, String name) {}
 
   /**
-   * Hovers random slots among {@code slots} until the OCR reads an item name that the screen
-   * confirms (see {@link #confirmName}), then checks that name on a second slot. The OCR garbles
-   * some reads over busy backgrounds, so a few slots are tried; the second check catches a misread
-   * name that happened to match the first capture well, which would otherwise be used all session.
+   * Hovers random slots among {@code slots} until the screen shows a name from {@code known} (see
+   * {@link KnownNames#match}), then checks that name on a second slot. The OCR garbles some reads
+   * over busy backgrounds, so a few slots are tried; the second check catches a capture that
+   * happened to match a wrong name well, which would otherwise be used all session.
+   *
+   * <p>An item missing from {@code known} is still read, from the OCR's own letters (see {@link
+   * #confirmName}), but only when that reading is not close to any known name: close to one, a
+   * failed match means a bad capture, and the slot is read again rather than trusting the OCR.
    *
    * @param slots the slot indices to try
    * @param verb the action before the name, e.g. "Use"
-   * @param ocrName extracts the name from the OCR's reading, e.g. {@link HoverText#itemName}
+   * @param ocrName extracts the name from the OCR's reading, e.g. {@link HoverText#itemName}; for
+   *     an item missing from {@code known}
+   * @param known the names the item may have, as the game writes them
    * @return the slot the name was first read from, with the name; or the last slot tried, with
    *     {@code null}
    */
   protected NamedItem readItemName(
-      List<Integer> slots, String verb, java.util.function.Function<String, String> ocrName) {
+      List<Integer> slots,
+      String verb,
+      java.util.function.Function<String, String> ocrName,
+      List<String> known) {
     List<Rectangle> rects = controller().zones().getInventorySlots();
     NamedItem last = null;
     for (int read = 0; read < START_READS; read++) {
       int slot = slots.get(rng.nextInt(slots.size()));
       Hover hover = hoverSlot(rects.get(slot));
-      String name = confirmName(hover, verb, ocrName.apply(hover.text()));
+      String name = KnownNames.match(hover.image(), verb, hover.text(), known);
+      if (name == null && !KnownNames.nearKnown(hover.text(), known)) {
+        name = confirmName(hover, verb, ocrName.apply(hover.text()));
+        if (name != null) {
+          logger.warn("'{}' is not among the expected names; using the OCR's reading", name);
+        }
+      }
       last = new NamedItem(slot, hover, null);
       if (name != null) {
         reactionPause();
-        if (nameShownElsewhere(slots, slot, verb + " " + name, rects)) {
+        // Up to the "/" before "N more options", so "Torstol" is not confirmed by a torstol seed
+        if (nameShownElsewhere(slots, slot, verb + " " + name + " /", rects)) {
           return new NamedItem(slot, hover, name);
         }
         logger.warn("Read '{}' but another slot did not confirm it; reading again", name);
